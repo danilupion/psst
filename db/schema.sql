@@ -4,8 +4,8 @@
 
 \restrict schema
 
--- Dumped from database version 18.6 (Debian 18.6-1.pgdg13+2)
--- Dumped by pg_dump version 18.6 (Debian 18.6-1.pgdg13+2)
+-- Dumped from database version 19.0 (Debian 19.0-2.pgdg13+1)
+-- Dumped by pg_dump version 19.0 (Debian 19.0-2.pgdg13+1)
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
