@@ -10,8 +10,8 @@ if pnpm release:check > /dev/null 2>&1 && scripts/check-deployables-released.sh 
   echo "No changeset needed: one exists and releases every changed deployable, or the PR changes no package"
   exit 0
 fi
-paths=$(git diff --name-only "$(git merge-base "$base" HEAD)" HEAD | grep -E '^((apps|packages)/[^/]+|e2e)/' |
-  sed -E 's#^((apps|packages)/[^/]+|e2e)/.*#\1#' | sort -u || true)
+paths=$(git diff --name-only "$(git merge-base "$base" HEAD)" HEAD | grep -E '^((apps|packages)/[^/]+|db|e2e)/' |
+  sed -E 's#^((apps|packages)/[^/]+|db|e2e)/.*#\1#' | sort -u || true)
 names=$(
   {
     for path in $paths; do

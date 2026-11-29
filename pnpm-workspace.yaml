@@ -1,6 +1,7 @@
 packages:
   - apps/*
   - packages/*
+  - db
   - e2e
 
 # Wait 3 days (4320 min) after a version is published before installing it (supply-chain hardening).
@@ -17,7 +18,5 @@ syncInjectedDepsAfterScripts:
 
 # Packages allowed to run install scripts; add entries deliberately, one by one.
 allowBuilds:
-  # SQLite's native binding: downloads its prebuilt binary, or builds from source without one
-  better-sqlite3: true
   # native SWC binary, pulled in by @slango.configs/vitest (unplugin-swc)
   '@swc/core': true

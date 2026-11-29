@@ -1,6 +1,13 @@
 apiVersion: v2
 name: psst
-description: Amigo Invisible, Secret Santa draws where nobody sees who got whom. Deployed by Argo CD from main
+description: Umbrella chart for psst (Amigo Invisible), deployed by Argo CD from main
 type: application
-version: 0.1.0
+version: 0.2.0
 appVersion: '0.0.0'
+dependencies:
+  - name: psst-migrations
+    version: 0.1.0
+    repository: file://../../db/helm-chart
+  - name: psst-server
+    version: 0.1.0
+    repository: file://../../apps/server/helm-chart

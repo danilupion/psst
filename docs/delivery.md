@@ -1,91 +1,93 @@
 # Delivery
 
 How psst gets from main to the cluster, and what gitops holds for it. The pipeline is the fleet's standard one, as
-kalenda's: CI on every push and pull request, then a release workflow that versions, builds the image, and writes its
-tag into the chart, which Argo CD deploys.
+kalenda's: CI on every push and pull request, then a release workflow that versions, builds the images, and writes
+their tags into the umbrella chart, which Argo CD deploys.
 
 ## The pipeline
 
 - **CI** (`.github/workflows/ci.yml`) runs on every push and pull request:
-  - checks: lint, formatting, the chart (`helm lint --strict`), types, unit and API tests, and the production builds;
-  - the end-to-end tests in headless Chromium.
+  - checks: lint, formatting, the charts (`helm lint --strict`), types, unit tests and the production builds;
+  - the database: the server's API and secrecy tests on Postgres 18.6 with production's roles (the `psst-database`
+    action runs `db/local/init.sh`), then the check that `db/schema.sql` and the Kysely types are what the
+    migrations make;
+  - the end-to-end tests in headless Chromium, on their own database.
 
   Pull requests run on GitHub's runners; main runs on the self-hosted runner. Every pull request needs a changeset
-  (`pnpm release:note`, or `pnpm release:empty` for docs or CI). A change to the web app or the domain package must
-  bump `@psst/server`, whose image carries them (`scripts/check-deployables-released.sh`).
+  (`pnpm release:note`, or `pnpm release:empty` for docs or CI), and every changed deployable must be in it
+  (`scripts/check-deployables-released.sh`; a change to the web app or the domain package changes the server).
 
 - **Release** (`.github/workflows/release.yml`) runs after CI passes on main:
   1. `changeset version` and a commit;
-  2. if `@psst/server`'s version is ahead of the tag in `helm-charts/psst/values.yaml` (`scripts/release-plan.sh`),
-     the image is pushed as `harbor.danilupion.com/psst/server:<version>.<short sha>`;
-  3. the tag is written into the chart, and the git tag `psst-server-v<tag>` is pushed.
-- **One deployable**: the server (`apps/server/Dockerfile`, build context the repository root), which serves the
-  built web app and the API on one port. Its chart is `helm-charts/psst`.
+  2. an image for each deployable whose version is ahead of its tag in `helm-charts/psst/values.yaml`
+     (`scripts/release-plan.sh`), pushed as `harbor.danilupion.com/psst/<component>:<version>.<short sha>`;
+  3. the tags written into the chart, and git tags `psst-<component>-v<tag>`.
+- **Deployables**: the migrations (`db`: dbmate and `db/migrations`) and the server (`apps/server`, which serves the
+  built web app and the API on one port). Each has its `Dockerfile` (build context: the repository root) and its
+  subchart in `<package>/helm-chart`; the umbrella chart `helm-charts/psst` puts them together with the release's
+  ConfigMap.
 
 ## In the cluster
 
-The `psst` namespace runs one Deployment with one replica: SQLite has one writer, so a rollout stops the old pod
-before starting the new one (`Recreate`). The database lives on a `local-path` PersistentVolumeClaim, kept if the
-release is ever uninstalled.
+One namespace, `psst`, synced by Argo CD in waves:
+
+1. **-2**: the SealedSecrets (the two connection strings, the organizer code, the registry pull secret).
+2. **-1**: the migration Job (a Sync hook), as `psst_owner`. A failed migration rolls back and stops the sync; the
+   running pods keep serving.
+3. **0**: the server, as `psst_app` (it refuses to start as the owner), with rolling updates.
+
+The database is `psst` on the shared PostgreSQL, so the nightly dumps already cover it.
 
 - The pod runs as non-root on a read-only root filesystem.
-- With `networkPolicy.enabled`, only the public gateway's Envoy pods reach it, and it reaches nothing at all: no
-  DNS, no other service.
+- With `networkPolicy.enabled`, only the public gateway's Envoy pods reach it, and it reaches only DNS and Postgres.
 - `TRUST_PROXY` is on, so the rate limits count the address the gateway adds to `X-Forwarded-For`, in memory only.
 - The host is `psst.danilupion.com`. The public gateway's wildcard certificate covers it, and external-dns makes its
   record from the route.
 
-## What gitops needs
+## What gitops holds
 
-Prepared in the gitops checkout, not committed: review them, then commit when the steps below are done.
-
+- `clusters/danilupion-com/values/data/postgresql.yaml`: the `psst` database, owned by `psst_owner`, with the extra
+  role `psst_app`. The provisioning hook creates the roles (login, no superuser, `CONNECT` on the database).
 - `catalog/apps/psst/applicationset.yaml`: the chart `helm-charts/psst` on main, values from
-  `catalog/apps/psst/values.yaml` and the cluster's file, and resources from `clusters/<cluster>/resources/apps/psst`.
-- `clusters/danilupion-com/values/apps/psst.yaml`: the image repository, the route on `gateway-public`, the network
-  policy, `local-path` storage, and the organizer code's secret.
-- `clusters/danilupion-com/resources/apps/psst/service-accounts/default.yaml`: the default ServiceAccount pulls with
+  `catalog/apps/psst/values.yaml` and the cluster's file, resources from `clusters/<cluster>/resources/apps/psst`,
+  and kalenda's retry, since the migration Job may run before the database exists.
+- `clusters/danilupion-com/values/apps/psst.yaml`: both images' repositories, the secrets' names, the route on
+  `gateway-public`, and the network policy.
+- `clusters/danilupion-com/resources/apps/psst/`: the SealedSecrets and the default ServiceAccount, which pulls with
   `psst-harbor-pull`.
-- `clusters/danilupion-com/projects/apps.yaml`: `https://github.com/danilupion/psst.git` in `sourceRepos`, and the
-  `psst` namespace in `destinations`.
-- `clusters/danilupion-com/kustomization.yaml`: the ApplicationSet.
-- `clusters/juggernaut/resources/dev/actions-runner-controller/runner-psst.yaml`: kalenda's RunnerDeployment with
-  `repository: danilupion/psst`, and psst in `runner-org-hooks.yaml`'s comment.
+- `clusters/danilupion-com/projects/apps.yaml` and `kustomization.yaml`: the repository, the namespace and the
+  ApplicationSet.
+- `clusters/juggernaut/resources/dev/actions-runner-controller/runner-psst.yaml`: the CI runner.
 
 ### Outside git
 
 - **GitHub**: the `danilupion/psst` repository, with Actions allowed to push to main (the release commits).
 - **Harbor**:
-  - a `psst` project, with its tag-retention rule (repositories `**`, the 5 most recently pushed, tags `**`,
-    untagged unticked, daily at 00:00 UTC);
-  - a pull robot in the project, `robot$psst+psst-pull`;
+  - a `psst` project (it holds `psst/migrations` and `psst/server`), with its tag-retention rule (repositories
+    `**`, the 5 most recently pushed, tags `**`, untagged unticked, daily at 00:00 UTC);
+  - a pull robot, `robot$psst-pull` (a system robot, pull only on the `psst` project);
   - push rights on `psst` for the robot behind the runners' `harbor-docker-config`.
 
 ### Secrets
 
-Both scripts write a SealedSecret into a gitops checkout, sealed for danilupion.com:
+Each script writes SealedSecrets into a gitops checkout (under `clusters/danilupion-com/resources/`), sealed for
+danilupion.com:
 
-| Script                                          | File (under `clusters/danilupion-com/resources/apps/psst/secrets/`)       |
-| ----------------------------------------------- | ------------------------------------------------------------------------- |
-| `scripts/seal-registry-pull-secret.sh <gitops>` | `psst-harbor-pull.yaml`: checks the pull robot with Harbor, then seals it |
-| `scripts/seal-organizer-code.sh <gitops>`       | `psst-organizer-code.yaml`: the code asked before creating an event       |
-
-The organizer code keeps strangers from using a public instance. To run without one, drop `organizerCodeSecret`
-from the cluster's values.
-
-## The first deployment
-
-1. Harbor and GitHub as above. Then seal both secrets and commit the gitops changes; the Application syncs, but the
-   pod waits for its image.
-2. Push main here. CI runs on the self-hosted runner, then the release: version 0.1.0, the image, and its tag in the
-   chart. Argo CD syncs the Deployment.
-3. Check: the pod ready (its probes call `/healthz`), then on a phone create an event with the organizer code, draw,
-   and open one link from another phone.
+- `scripts/seal-gitops-secrets.sh <gitops>`: `data/postgresql/psst-db-credentials.yaml` (both roles' passwords, for
+  the provisioning hook), and `apps/psst/secrets/psst-owner-db.yaml` and `psst-app-db.yaml` (their `DATABASE_URL`s).
+  First setup only: it refuses to overwrite.
+- `scripts/seal-organizer-code.sh <gitops>`: `apps/psst/secrets/psst-organizer-code.yaml`, the code asked before
+  creating an event. To run without one, drop `organizerCodeSecret` from the cluster's values.
+- `scripts/seal-registry-pull-secret.sh <gitops>`: `apps/psst/secrets/psst-harbor-pull.yaml`, after checking the pull
+  robot with Harbor.
 
 ## Day two
 
-- **Rollback**: set an older tag (Harbor keeps the last 5) in `helm-charts/psst/values.yaml` and push. The schema
-  migrates forward on start (`apps/server/src/db.ts`), so a rollback across a migration needs care: there has been
-  one migration so far.
-- **Logs**: `kubectl logs -n psst deploy/psst`. They hold the method, the route's pattern and the status only.
-- **Backups**: the nightly backups cover the node's `local-path` volumes. A backup holds ciphertext and the
-  participant list, never a pair. Events delete themselves `RETENTION_DAYS` (60) after their date.
+- **Rollback**: set older tags (Harbor keeps the last 5) in `helm-charts/psst/values.yaml` and push. Migrations are
+  forward-only: a rollback past one needs a new migration that undoes it.
+- **Rotating a database password**: delete its files and re-seal by hand (the script refuses to overwrite); the
+  provisioning hook applies the new password on the database's next sync.
+- **Logs**: `kubectl logs -n psst deploy/psst-server`. They hold the method, the route's pattern and the status only.
+- **Backups**: the shared PostgreSQL's nightly dumps include `psst`. A dump holds ciphertext and the participant list,
+  never a pair; dumps rotate (three on the node, restic's history beyond). Events delete themselves
+  `RETENTION_DAYS` (60) after their date.

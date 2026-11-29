@@ -25,10 +25,6 @@ test-results/
 !.env.example
 *.local
 
-# Local SQLite databases (development, demo, tests)
-.local-data/
-*.sqlite
-*.sqlite-*
 
 # Built by `helm dependency build` / `helm package`
 helm-charts/*/charts/

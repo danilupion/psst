@@ -166,10 +166,12 @@ export const buildApp = ({
   // Liveness only; not logged, since probes run every few seconds.
   app.get('/healthz', { logLevel: 'silent' }, async () => ({ status: 'ok' }));
 
-  const adminEvent = (request: FastifyRequest<{ Params: { id: string } }>): EventRecord => {
+  const adminEvent = async (
+    request: FastifyRequest<{ Params: { id: string } }>,
+  ): Promise<EventRecord> => {
     limit('admin', request);
     const { id } = request.params;
-    const record = EVENT_ID.test(id) ? store.event(id) : undefined;
+    const record = EVENT_ID.test(id) ? await store.event(id) : undefined;
     const token = ADMIN_TOKEN.exec(request.headers.authorization ?? '')?.[1];
     // A missing event and a wrong token look the same: no way to probe for events.
     if (!record || !token || !timingSafeEqual(hashToken(token), record.adminTokenHash)) {
@@ -178,7 +180,7 @@ export const buildApp = ({
     return record;
   };
 
-  const eventView = (record: EventRecord) => ({
+  const eventView = async (record: EventRecord) => ({
     id: record.id,
     details: record.details,
     config: record.config,
@@ -188,7 +190,7 @@ export const buildApp = ({
     updatedAt: record.updatedAt,
     drawnAt: record.drawnAt,
     deleteAfter: deleteAfter(record, retentionDays),
-    envelopes: store.status(record.id),
+    envelopes: await store.status(record.id),
   });
 
   const written = <T>(result: 'conflict' | 'missing' | T): T => {
@@ -225,16 +227,22 @@ export const buildApp = ({
         const id = toBase64Url(randomBytes(16));
         const adminToken = toBase64Url(randomBytes(32));
         // Only the token's hash is stored: whoever reads the database can't act as the organizer.
-        store.createEvent(id, details, emptyConfig(), hashToken(adminToken), now().toISOString());
+        await store.createEvent(
+          id,
+          details,
+          emptyConfig(),
+          hashToken(adminToken),
+          now().toISOString(),
+        );
         return reply.code(201).send({ id, adminToken });
       });
 
       api.get<{ Params: { id: string } }>('/events/:id', async (request) =>
-        eventView(adminEvent(request)),
+        eventView(await adminEvent(request)),
       );
 
       api.put<{ Params: { id: string } }>('/events/:id', async (request) => {
-        const record = adminEvent(request);
+        const record = await adminEvent(request);
         const { version, details, config } = parse(updateBody, request.body);
         const issues = integrityIssues(config);
         if (issues.length > 0) {
@@ -243,11 +251,13 @@ export const buildApp = ({
             issues: issues.map((issue) => issue.message),
           });
         }
-        return written(store.update(record.id, version, details, config, now().toISOString()));
+        return written(
+          await store.update(record.id, version, details, config, now().toISOString()),
+        );
       });
 
       api.post<{ Params: { id: string } }>('/events/:id/draw', async (request) => {
-        const record = adminEvent(request);
+        const record = await adminEvent(request);
         const { version, details, config, envelopes } = parse(drawBody, request.body);
         const issues = [...integrityIssues(config), ...readinessIssues(config)];
         if (issues.length > 0) {
@@ -277,22 +287,23 @@ export const buildApp = ({
         }
         const at = now().toISOString();
         const result = written(
-          store.replaceEnvelopes(record.id, version, details, config, envelopes, at),
+          await store.replaceEnvelopes(record.id, version, details, config, envelopes, at),
         );
-        store.afterDraw();
         return { version: result.version, drawnAt: at };
       });
 
       api.delete<{ Params: { id: string } }>('/events/:id', async (request, reply) => {
-        const record = adminEvent(request);
-        store.deleteEvent(record.id);
+        const record = await adminEvent(request);
+        await store.deleteEvent(record.id);
         return reply.code(204).send();
       });
 
       // Loading a link fetches only whose it is: a preview or a prefetch is not an open.
       api.get<{ Params: { id: string } }>('/envelopes/:id', async (request) => {
         limit('meta', request);
-        const meta = isEnvelopeId(request.params.id) ? store.meta(request.params.id) : undefined;
+        const meta = isEnvelopeId(request.params.id)
+          ? await store.meta(request.params.id)
+          : undefined;
         if (!meta) {
           throw new Refusal(404, { error: 'notFound' });
         }
@@ -304,7 +315,7 @@ export const buildApp = ({
         limit('open', request);
         parse(z.object({}), request.body);
         const opened = isEnvelopeId(request.params.id)
-          ? store.open(
+          ? await store.open(
               request.params.id,
               deviceLabel(request.headers['user-agent']),
               now().toISOString(),

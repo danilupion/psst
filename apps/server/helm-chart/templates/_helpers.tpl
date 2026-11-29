@@ -1,8 +1,8 @@
-{{- define "psst.name" -}}
+{{- define "psst-server.name" -}}
 {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
-{{- define "psst.fullname" -}}
+{{- define "psst-server.fullname" -}}
 {{- if .Values.fullnameOverride }}
 {{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" }}
 {{- else }}
@@ -15,15 +15,15 @@
 {{- end }}
 {{- end }}
 
-{{- define "psst.labels" -}}
+{{- define "psst-server.labels" -}}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
-{{ include "psst.selectorLabels" . }}
+{{ include "psst-server.selectorLabels" . }}
 app.kubernetes.io/version: {{ .Values.image.tag | default .Chart.AppVersion | quote }}
 app.kubernetes.io/part-of: psst
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 
-{{- define "psst.selectorLabels" -}}
-app.kubernetes.io/name: {{ include "psst.name" . }}
+{{- define "psst-server.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "psst-server.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: psst-server
+description: The server (the web app and /api on one origin), connected to PostgreSQL as psst_app
+type: application
+version: 0.1.0
+appVersion: '0.0.0'

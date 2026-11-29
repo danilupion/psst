@@ -2,8 +2,8 @@ name: 📦 Release
 
 # After CI passes on main:
 #   1. version: apply the changesets (versions and changelogs) and commit the result.
-#   2. deploy: build and push the server's image (it carries the web app) when its version is ahead of the chart, then
-#      write the new tag into the chart, which Argo CD deploys from main.
+#   2. deploy: build and push the image of every deployable whose version is ahead of the umbrella chart, then write
+#      the new tags into the chart, which Argo CD deploys from main.
 # One workflow with two jobs, rather than a chain of workflow_run workflows: both jobs work on the commit CI tested,
 # never on whatever main points to by the time they start, and a failed or skipped release is picked up by the next.
 on:
@@ -98,7 +98,7 @@ jobs:
           if [ -s "$RUNNER_TEMP/release-plan" ]; then
             echo "due=true" >> "$GITHUB_OUTPUT"
           else
-            echo "The server is already at its current version"
+            echo "Every deployable is already at its current version"
           fi
 
       - name: Prepare Buildx (shared host-daemon builder)
@@ -111,7 +111,7 @@ jobs:
 
       # Tags are <version>.<short sha>, pushed to the runner's DOCKER_REGISTRY. Docker tasks are cache:false in
       # turbo.json (the daemon caches layers itself), and dlx is pinned to the workspace's turbo version.
-      - name: Build and push the image
+      - name: Build and push images
         if: steps.plan.outputs.due == 'true'
         run: |
           : "${DOCKER_REGISTRY:?The runner must set DOCKER_REGISTRY}"
@@ -119,20 +119,31 @@ jobs:
           DOCKER_TAG_SUFFIX="$(git rev-parse --short HEAD)"
           export DOCKER_TAG_SUFFIX
           echo "DOCKER_TAG_SUFFIX=$DOCKER_TAG_SUFFIX" >> "$GITHUB_ENV"
-          pnpm dlx "turbo@$(node -p "require('./package.json').devDependencies.turbo")" run docker:push --filter=@psst/server
+          filters=()
+          while read -r _ name _; do
+            filters+=("--filter=$name")
+          done < "$RUNNER_TEMP/release-plan"
+          pnpm dlx "turbo@$(node -p "require('./package.json').devDependencies.turbo")" run docker:push "${filters[@]}"
 
       # If main has moved on, the push fails and nothing is lost: the next release still finds these versions ahead
       # of the chart and builds them again.
-      - name: Write the image tag into the chart
+      - name: Write image tags into the umbrella chart
         if: steps.plan.outputs.due == 'true'
         env:
           HUSKY: 0
         run: |
-          read -r _ version < "$RUNNER_TEMP/release-plan"
-          tag="$version.$DOCKER_TAG_SUFFIX"
-          TAG="$tag" yq -i '.image.tag = env(TAG)' helm-charts/psst/values.yaml
+          tags=()
+          while read -r key name version; do
+            tag="$version.$DOCKER_TAG_SUFFIX"
+            KEY="$key" TAG="$tag" yq -i '.[env(KEY)].image.tag = env(TAG)' helm-charts/psst/values.yaml
+            # Git tags are named after the package: @psst/server -> psst-server-v<tag>.
+            name="${name#@}"
+            tags+=("${name//\//-}-v$tag")
+          done < "$RUNNER_TEMP/release-plan"
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-            commit -m "Release: update image tag [skip ci]" -- helm-charts/psst/values.yaml
+            commit -m "Release: update image tags [skip ci]" -- helm-charts/psst/values.yaml
           git push origin HEAD:main
-          git tag "psst-server-v$tag"
-          git push origin "psst-server-v$tag"
+          for tag in "${tags[@]}"; do
+            git tag "$tag"
+          done
+          git push origin "${tags[@]}"

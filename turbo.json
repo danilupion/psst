@@ -3,25 +3,62 @@
   "ui": "tui",
   "agentGuidance": false,
   "tasks": {
-    "dev": { "dependsOn": ["^build"], "persistent": true },
+    "dev": {
+      "dependsOn": ["^build"],
+      "persistent": true
+    },
     "build": {
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
       "outputs": ["dist/**"]
     },
-    "build:watch": { "dependsOn": ["^build"], "persistent": true },
-    "build:check": { "dependsOn": ["^build"] },
-    "check": { "dependsOn": ["lint", "test", "build:check"], "outputs": [] },
-    "lint": { "dependsOn": ["^build"] },
-    "lint:fix": { "dependsOn": ["^build"] },
-    "test": { "dependsOn": ["^build"] },
+    "build:watch": {
+      "dependsOn": ["^build"],
+      "persistent": true
+    },
+    "build:check": {
+      "dependsOn": ["^build"]
+    },
+    "check": {
+      "dependsOn": ["lint", "test", "build:check"],
+      "outputs": []
+    },
+    "lint": {
+      "dependsOn": ["^build"]
+    },
+    "lint:fix": {
+      "dependsOn": ["^build"]
+    },
+    "test": {
+      "dependsOn": ["^build"]
+    },
+    "test:db": {
+      "dependsOn": ["^build"],
+      "cache": false,
+      "passThroughEnv": [
+        "TEST_DATABASE_URL",
+        "TEST_SUPERUSER_DATABASE_URL",
+        "TEST_APP_DATABASE_URL"
+      ]
+    },
     "test:e2e": {
       "dependsOn": ["^build", "@psst/server#build"],
       "cache": false,
-      "passThroughEnv": ["CI", "PLAYWRIGHT_*"]
+      "passThroughEnv": [
+        "CI",
+        "PLAYWRIGHT_*",
+        "TEST_DATABASE_URL",
+        "TEST_SUPERUSER_DATABASE_URL",
+        "TEST_APP_DATABASE_URL"
+      ]
     },
-    "docker:build": { "cache": false },
-    "docker:push": { "dependsOn": ["docker:build"], "cache": false }
+    "docker:build": {
+      "cache": false
+    },
+    "docker:push": {
+      "dependsOn": ["docker:build"],
+      "cache": false
+    }
   },
   "globalPassThroughEnv": ["DOCKER_REGISTRY", "DOCKER_PLATFORM", "DOCKER_TAG_SUFFIX"]
 }

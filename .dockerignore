@@ -13,13 +13,12 @@
 **/playwright-report
 docs
 
-# Local env files and databases must never reach an image.
+# Local env files must never reach an image.
 .env
 **/.env*
 !.env.example
-.local-data
-**/*.sqlite
-**/*.sqlite-*
 
 # Deployment manifests are not part of any image.
+**/helm-chart
 helm-charts
+deploy

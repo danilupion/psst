@@ -1,0 +1,68 @@
+replicaCount: 1
+image:
+  repository: psst/server
+  tag: ''
+  pullPolicy: IfNotPresent
+
+service:
+  port: 3000
+
+logLevel: info
+
+# Events, with their envelopes and opens, are deleted this many days after the event's date.
+retentionDays: 60
+
+# psst_app's connection string (APP_DATABASE_URL), sealed in gitops: the server's role, which owns nothing. Never the
+# owner's (the migration Job's).
+appDatabaseUrlSecret:
+  name: ''
+  key: DATABASE_URL
+
+# Optional: a Secret holding ORGANIZER_CODE. When set, creating an event asks for that code, which keeps strangers
+# from using a public instance.
+organizerCodeSecret:
+  name: ''
+  key: ORGANIZER_CODE
+
+resources:
+  requests:
+    cpu: 20m
+    memory: 64Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+# The app's routes: everything on its host (the server serves the web app and /api on one origin).
+route:
+  enabled: false
+  # e.g. - name: example-gateway
+  #        namespace: example-gateways
+  parentRefs: []
+  hostnames: []
+  annotations: {}
+
+# Off by default; gitops turns it on with its environment's gateways and database. On: only the gateways' Envoy pods
+# reach the server, and the server reaches only DNS and the database. It calls nothing else.
+networkPolicy:
+  enabled: false
+  # Each gateway whose Envoy pods bring requests: their namespace and their pods' labels, e.g.
+  #   - namespace: envoy-gateway-system
+  #     podLabels:
+  #       gateway.envoyproxy.io/owning-gateway-name: example-gateway
+  gateways: []
+  # The database's namespace and port.
+  database:
+    namespace: ''
+    port: 5432

@@ -1,0 +1,4 @@
+# Prettier run from this directory doesn't read the root .prettierignore.
+# Helm templates are Go templates, not YAML; the schema is pg_dump's.
+helm-chart/templates/
+schema.sql

@@ -1,0 +1,9 @@
+dependencies:
+- name: psst-migrations
+  repository: file://../../db/helm-chart
+  version: 0.1.0
+- name: psst-server
+  repository: file://../../apps/server/helm-chart
+  version: 0.1.0
+digest: sha256:43c3bd97e5b9070a2b6aa5a5fbd1d39808b3498d72c050bc3940417eeb149c6c
+generated: "2026-11-29T21:02:44.977981+01:00"

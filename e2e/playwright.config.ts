@@ -1,12 +1,9 @@
 import { defineConfig, devices } from '@playwright/test';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 
-const PORT = 4317;
+import { PORT, urls } from './env.ts';
 
-// Against the production build (turbo builds the server and the web app first), on a fresh database. 127.0.0.1 is a
-// secure context, as WebCrypto and the Clipboard API need, without HTTPS.
+// Against the production build (turbo builds the server and the web app first), on the e2e database that setup.ts
+// rebuilt. 127.0.0.1 is a secure context, as WebCrypto and the Clipboard API need, without HTTPS.
 export default defineConfig({
   testDir: './tests',
   workers: 1,
@@ -26,7 +23,7 @@ export default defineConfig({
     env: {
       HOST: '127.0.0.1',
       PORT: String(PORT),
-      DATA_DIR: mkdtempSync(join(tmpdir(), 'amigo-invisible-e2e-')),
+      APP_DATABASE_URL: urls().app,
       LOG_LEVEL: 'warn',
     },
   },

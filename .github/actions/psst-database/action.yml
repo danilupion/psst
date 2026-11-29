@@ -1,0 +1,31 @@
+name: psst's database
+description: >-
+  The roles and databases production has, in the job's Postgres service (db/local/init.sh, as compose.yaml runs it),
+  and the environment the database and end-to-end tests read
+inputs:
+  container:
+    description: The Postgres service's container id
+    required: true
+  port:
+    description: The port the service's 5432 is published on
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Create roles and databases
+      shell: bash
+      env:
+        CONTAINER: ${{ inputs.container }}
+        PG_PORT: ${{ inputs.port }}
+      run: |
+        docker exec -i \
+          -e POSTGRES_USER=postgres -e POSTGRES_DB=postgres -e PGPASSWORD=postgres \
+          -e PSST_OWNER_PASSWORD=ci-owner -e PSST_APP_PASSWORD=ci-app \
+          "$CONTAINER" sh < db/local/init.sh
+        {
+          echo "PSST_PG_CONTAINER=$CONTAINER"
+          echo "DATABASE_URL=postgres://psst_owner:ci-owner@localhost:$PG_PORT/psst?sslmode=disable"
+          echo "TEST_DATABASE_URL=postgres://psst_owner:ci-owner@localhost:$PG_PORT/psst_test?sslmode=disable"
+          echo "TEST_SUPERUSER_DATABASE_URL=postgres://postgres:postgres@localhost:$PG_PORT/psst_test?sslmode=disable"
+          echo "TEST_APP_DATABASE_URL=postgres://psst_app:ci-app@localhost:$PG_PORT/psst_test?sslmode=disable"
+        } >> "$GITHUB_ENV"

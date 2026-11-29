@@ -2,7 +2,7 @@
   "name": "@psst/server",
   "version": "0.1.0",
   "private": true,
-  "description": "Fastify and SQLite: the API, the web app's files, the retention sweeper. Stores ciphertext, never a result",
+  "description": "Fastify and PostgreSQL: the API, the web app's files, the retention sweeper. Stores ciphertext, never a result",
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
@@ -13,6 +13,7 @@
     "lint": "oxlint --type-aware --max-warnings 0 .",
     "lint:fix": "oxlint --type-aware --fix --max-warnings 0 .",
     "test": "vitest --run",
+    "test:db": "vitest --run --config vitest.db.config.ts",
     "test:watch": "vitest",
     "docker:build": "docker buildx build ${DOCKER_PLATFORM:+--platform=$DOCKER_PLATFORM} -t \"${DOCKER_REGISTRY:+${DOCKER_REGISTRY}/}psst/server:${npm_package_version}${DOCKER_TAG_SUFFIX:+.${DOCKER_TAG_SUFFIX}}\" -f Dockerfile ../..",
     "docker:push": "docker push \"${DOCKER_REGISTRY:+${DOCKER_REGISTRY}/}psst/server:${npm_package_version}${DOCKER_TAG_SUFFIX:+.${DOCKER_TAG_SUFFIX}}\""
@@ -20,8 +21,9 @@
   "dependencies": {
     "@psst/domain": "workspace:*",
     "@psst/web": "workspace:*",
-    "better-sqlite3": "13.2.0",
     "fastify": "5.12.8",
+    "kysely": "0.29.9",
+    "pg": "8.23.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
@@ -29,9 +31,10 @@
     "@slango.configs/oxlint": "0.1.16",
     "@slango.configs/typescript": "3.0.1",
     "@slango.configs/vitest": "2.1.7",
-    "@types/better-sqlite3": "9.6.0",
     "@types/node": "26.6.11",
+    "@types/pg": "8.23.1",
     "@vitest/coverage-v8": "5.1.2",
+    "dbmate": "2.38.1",
     "oxlint": "1.95.0",
     "oxlint-tsgolint": "7.0.2009",
     "typescript": "7.0.2",

@@ -1,67 +1,10 @@
-# The image tag is written by the release workflow (.github/workflows/release.yml). Everything environment-specific
-# (hostname, gateway, registry, storage class) lives in the gitops values, not here.
-image:
-  repository: psst/server
-  tag: ''
-  pullPolicy: IfNotPresent
-
-service:
-  port: 3000
-
-logLevel: info
-
-# Events, with their envelopes and opens, are deleted this many days after the event's date.
-retentionDays: 60
-
-# Optional: a Secret holding ORGANIZER_CODE. When set, creating an event asks for that code, which keeps strangers
-# from using a public instance.
-organizerCodeSecret:
-  name: ''
-  key: ORGANIZER_CODE
-
-# SQLite on a volume: one writer, so one replica, and a rollout replaces the pod (Recreate) rather than running two.
-persistence:
-  storageClassName: ''
-  size: 1Gi
-  # Kept when the release is uninstalled: deleting the data is a decision, not a side effect.
-  keep: true
-
-resources:
-  requests:
-    cpu: 20m
-    memory: 64Mi
-  limits:
-    cpu: 500m
-    memory: 256Mi
-
-podSecurityContext:
-  runAsNonRoot: true
-  runAsUser: 1000
-  runAsGroup: 1000
-  fsGroup: 1000
-  seccompProfile:
-    type: RuntimeDefault
-securityContext:
-  allowPrivilegeEscalation: false
-  readOnlyRootFilesystem: true
-  capabilities:
-    drop: [ALL]
-
-# The app's routes: everything on its host (the server serves the web app and /api).
-route:
-  enabled: false
-  # e.g. - name: example-gateway
-  #        namespace: example-gateways
-  parentRefs: []
-  hostnames: []
-  annotations: {}
-
-# Off by default; gitops turns it on with its environment's gateways. On: only the gateways' Envoy pods reach the
-# server, and the server reaches nothing at all (it makes no outbound connection, not even DNS).
-networkPolicy:
-  enabled: false
-  # Each gateway whose Envoy pods bring requests: their namespace and their pods' labels, e.g.
-  #   - namespace: envoy-gateway-system
-  #     podLabels:
-  #       gateway.envoyproxy.io/owning-gateway-name: example-gateway
-  gateways: []
+# Image tags are written by the release workflow (.github/workflows/release.yml). Everything environment-specific
+# (hostname, gateway, registry, secrets) lives in the gitops values, not here.
+psst-migrations:
+  nameOverride: migrations
+  image:
+    tag: ''
+psst-server:
+  nameOverride: server
+  image:
+    tag: ''

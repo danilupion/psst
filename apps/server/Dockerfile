@@ -20,8 +20,7 @@ RUN pnpm dlx turbo@${TURBO_VERSION} prune @psst/server --docker
 
 # ------ build, then deploy: production dependencies only, workspace packages injected ------
 FROM pnpm AS build
-# better-sqlite3 compiles its binding when no prebuilt one matches this Node and libc.
-RUN apk add --no-cache python3 make g++
+# No compiler: better-sqlite3 ships prebuilt Node-API binaries for every platform, musl included.
 WORKDIR /repo
 COPY --from=prune /repo/out/json/ ./
 # Sources aren't here yet, so skip prepare hooks; the build runs what it needs.
@@ -30,15 +29,13 @@ COPY --from=prune /repo/out/full/ ./
 RUN pnpm exec turbo run build --filter=@psst/server \
  && pnpm --filter=@psst/server deploy --prod /prod/server
 
-# ------ runtime: dist/, the web app and production dependencies only; non-root; data in /data ------
+# ------ runtime: dist/, the web app and production dependencies only; non-root; state lives in PostgreSQL ------
 FROM ${NODE_IMAGE} AS runtime
-ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 DATA_DIR=/data
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000
 WORKDIR /app
 COPY --from=build --chown=node:node /prod/server/package.json ./
 COPY --from=build --chown=node:node /prod/server/node_modules ./node_modules
 COPY --from=build --chown=node:node /prod/server/dist ./dist
-RUN mkdir -p /data && chown node:node /data
 USER node
-VOLUME /data
 EXPOSE 3000
 CMD ["node", "dist/server.js"]

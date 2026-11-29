@@ -1,5 +1,1 @@
-psst {{ .Chart.Version }}: server {{ .Values.image.tag }}.
-{{- if .Values.route.enabled }}
-
-Amigo Invisible: https://{{ first .Values.route.hostnames }}
-{{- end }}
+psst {{ .Chart.Version }}: migrations {{ index .Values "psst-migrations" "image" "tag" }}, server {{ index .Values "psst-server" "image" "tag" }}.

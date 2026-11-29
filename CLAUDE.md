@@ -9,8 +9,10 @@ which lives in the URL fragment and never reaches the server.
 ## Non-negotiables
 
 - **The server never holds a pair.** No column, log line, error or response may carry a receiver, a result or a key.
-  `apps/server/src/secrecy.spec.ts` scans the raw database files after real draws; keep it passing, and extend it when
-  storage changes.
+  `apps/server/tests/secrecy.spec.ts` scans every table and the tables' files after real draws; keep it passing, and
+  extend it when storage changes.
+- **Database roles:** migrations run as `psst_owner` (the Job only); the server runs as `psst_app`, which owns
+  nothing and gets explicit grants in the migrations. Never give the server the owner's connection.
 - **Keys stay in fragments.** Never put a key or admin token in a path, a query string, a header the server logs,
   or a `wa.me`-style link.
 - **Loading is not opening.** Only the POST from the «Descubrir» tap records an open and returns ciphertext.
@@ -24,14 +26,19 @@ which lives in the URL fragment and never reaches the server.
 
 - `packages/domain`: pure, isomorphic logic: the config's schema and edits, matching (`src/matching`), Spanish
   explanations, payloads and AES-GCM envelopes (`src/envelope.ts`), the browser's whole draw (`src/seal.ts`)
-- `apps/server`: Fastify + better-sqlite3: API, the web app's files, headers, rate limits, retention, demo seed
+- `apps/server`: Fastify + Kysely on PostgreSQL: API, the web app's files, headers, rate limits, retention, demo seed;
+  `src/db/generated.ts` is kysely-codegen's (`pnpm db:types`); database tests in `tests/`
+- `db/migrations/*.sql` (dbmate, forward-only) and `db/schema.sql` (generated dump: review it in every change)
 - `apps/web`: Vite + Preact, Spanish UI, mobile first: `/` (create), `/admin/<id>#<token>`, `/s/<id>#<key>`
-- `e2e`: Playwright against the production build · `helm-charts/psst`: the chart Argo CD deploys
+- `e2e`: Playwright against the production build · `helm-charts/psst`: the umbrella chart (migrations, server)
 
 ## Conventions
 
 - TypeScript 7 strict via `@slango.configs/*`, ESM, no `any`. Tests next to code as `*.spec.ts`.
 - Matching stays pure and takes an `Rng`; tests use `seededRng`, the browser `cryptoRng`.
+- Migrations: SQL only, forward-only once shared, one concern each; then `pnpm db:migrate && pnpm db:types`.
+- Local database: `cp .env.example .env && pnpm db:up && pnpm db:migrate`; `pnpm test:db` needs it.
 - Dependencies: latest stable only, checked on npm when added; pnpm's 3-day minimum release age applies.
 - UI strings in Spanish, gender-neutral where a name's gender is unknown. Markdown lines under 120 characters.
-- Every pull request needs a changeset; a change to the web app or the domain bumps `@psst/server` too.
+- Every pull request needs a changeset; a change to the web app or the domain bumps `@psst/server` too, and a new
+  migration bumps `@psst/migrations`.

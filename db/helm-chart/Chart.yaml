@@ -1,0 +1,6 @@
+apiVersion: v2
+name: psst-migrations
+description: The database migrations (dbmate), run as the owner by a Sync-hook Job before the server rolls out
+type: application
+version: 0.1.0
+appVersion: '0.0.0'

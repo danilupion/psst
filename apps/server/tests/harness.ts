@@ -3,13 +3,11 @@ import type { FastifyInstance } from 'fastify';
 import { type EventConfig, type EventDetails } from '@psst/domain/config';
 import { cryptoRng } from '@psst/domain/random';
 import { drawAndSeal, type SealedGiver, uploadOf } from '@psst/domain/seal';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 
-import { type AppOptions, buildApp } from '../app.js';
-import { openDatabase } from '../db.js';
-import { createStore } from '../store.js';
+import { type AppOptions, buildApp } from '../src/app.js';
+import { createDatabase, type Database } from '../src/db/client.js';
+import { createStore } from '../src/store.js';
+import { appUrl } from './env.js';
 
 export const DETAILS: EventDetails = {
   name: 'Navidad 2026 familia',
@@ -18,23 +16,19 @@ export const DETAILS: EventDetails = {
   notes: 'Cena en casa de la abuela',
 };
 
-/** A server on a fresh SQLite file in a temporary directory. */
-export const harness = (options: Partial<AppOptions> = {}) => {
-  const dir = mkdtempSync(join(tmpdir(), 'amigo-invisible-'));
-  const db = openDatabase(dir);
+/** A server on psst_test, connected as psst_app, with every earlier test's events gone (by cascade). */
+export const harness = async (options: Partial<AppOptions> = {}) => {
+  const db: Database = createDatabase(appUrl(), 'psst-tests');
+  await db.deleteFrom('app.events').execute();
   const store = createStore(db);
   const app = buildApp({ store, retentionDays: 60, trustProxy: false, ...options });
   return {
     app,
     db,
-    dir,
     store,
     close: async (): Promise<void> => {
       await app.close();
-      if (db.open) {
-        db.close();
-      }
-      rmSync(dir, { recursive: true, force: true });
+      await db.destroy();
     },
   };
 };

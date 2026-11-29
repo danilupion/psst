@@ -6,7 +6,7 @@ who got whom**: not the organizer, and not whoever runs the server.
 
 - No accounts, no email, no analytics, no third-party scripts, fonts or CDNs.
 - Mobile first, in Spanish: participants open their links from WhatsApp on their phones.
-- One container, one port, SQLite. TypeScript on Node 26: Fastify, better-sqlite3, Vite and Preact.
+- One container on one port, with PostgreSQL. TypeScript on Node 26: Fastify, Kysely, Vite and Preact.
 
 ## Contents
 
@@ -19,20 +19,21 @@ who got whom**: not the organizer, and not whoever runs the server.
 
 ## Quick start
 
-Requires Node 26 (see `.nvmrc`) and pnpm 12 (pinned in `package.json`).
+Requires Node 26 (see `.nvmrc`), pnpm 12 (pinned in `package.json`) and Docker, for a local PostgreSQL 18.
 
 ```sh
+cp .env.example .env
 pnpm install
 pnpm demo
 ```
 
-`pnpm demo` builds everything, starts the server on <http://localhost:3000> with a throwaway database in
-`.local-data/demo`, and prints the organizer's link for a fictional family ("Navidad 2026 familia (demo)": four
-households, an exclusion, an adults' draw and a kids' draw). Open it, press **Sortear**, copy a link, and open it in a
-private window to see the participant's side. `localhost` counts as a secure context, so WebCrypto works over plain
-http there.
+`pnpm demo` starts the local database (`compose.yaml`), applies the migrations, builds everything and starts the
+server on <http://localhost:3000>. It prints the organizer's link for a fictional family ("Navidad 2026 familia
+(demo)": four households, an exclusion, an adults' draw and a kids' draw). Open it, press **Sortear**, copy a link,
+and open it in a private window to see the participant's side. `localhost` counts as a secure context, so WebCrypto
+works over plain http there.
 
-`pnpm start` runs the same server on `.local-data` without the demo.
+`pnpm start` runs the same server without the demo event.
 
 ## How it works
 
@@ -110,28 +111,30 @@ the browser uses `crypto.getRandomValues`, without modulo bias.
 10. **Hardening**:
     - Pages get a strict CSP (`default-src 'self'`, no inline script or style), `Referrer-Policy: no-referrer`,
       `frame-ancestors 'none'` and `noindex`.
-    - No external requests: the server makes no outbound connection, and the Helm chart's NetworkPolicy denies all
-      egress.
+    - No external requests: the server connects to its database and nothing else, and the Helm chart's
+      NetworkPolicy allows no other egress than DNS and PostgreSQL.
     - The open, meta, creation and admin endpoints are rate-limited. Addresses are held only in memory, for the
       window.
     - Request logs carry the method, the route's pattern and the status: no bodies, ids, names, addresses or user
       agents.
     - Events, with their envelopes and opens, are deleted `RETENTION_DAYS` (60) after the event's date.
-      `secure_delete` zeroes deleted rows on disk and the WAL is truncated after deletions, so nothing deleted
-      lingers in the files.
+    - The server connects as `psst_app`, which owns nothing and holds only the grants the migrations give it; the
+      migrations run separately as `psst_owner`. The server refuses to start as the owner.
     - An optional `ORGANIZER_CODE` keeps strangers from creating events on a public instance.
 
-### Data model (SQLite)
+### Data model (PostgreSQL)
 
-| Table       | Columns                                                                                          |
-| ----------- | ------------------------------------------------------------------------------------------------ |
-| `events`    | id, name, date, budget, notes, config_json, admin_token_hash, version, drawn_version, timestamps |
-| `envelopes` | id, event_id, giver_id, giver_name, iv, ciphertext, created_at                                   |
-| `opens`     | envelope_id, opened_at, device_label                                                             |
+The schema is in `db/migrations` (dbmate, forward-only) and `db/schema.sql` (the generated dump).
+
+| Table           | Columns                                                                                          |
+| --------------- | ------------------------------------------------------------------------------------------------ |
+| `app.events`    | id, name, date, budget, notes, config_json, admin_token_hash, version, drawn_version, timestamps |
+| `app.envelopes` | id, event_id, giver_id, giver_name, position, iv, ciphertext, created_at                         |
+| `app.opens`     | envelope_id, opened_at, device_label                                                             |
 
 `config_json` holds the people, households, exclusions and draw definitions, so the organizer can edit and draw
 again. It contains no results. `version` gives optimistic concurrency, so two devices can't silently overwrite each
-other.
+other. `position` is the giver's place in the config's list of people, never the results' order.
 
 ## Threat model, and what this does not protect against
 
@@ -143,8 +146,9 @@ other.
   otherwise.
 - **The server's admin reading the database, the logs or backups.** These hold ciphertext without keys, giver names,
   the config (who takes part, households, exclusions), open timestamps and device labels. They hold no pair, and
-  no receiver. A test runs real draws, then reads the raw SQLite files and fails on any copy of a receiver's name
-  beyond the participant list.
+  no receiver. A test runs real draws, then reads every row of every table, as a backup holds them, and the tables'
+  files on disk. It fails on any copy of a receiver's name beyond the participant list, and on anything shaped like a
+  payload or a key.
 - **Link previews and prefetchers** (WhatsApp, Telegram, mail scanners) opening envelopes. They only GET, and a GET
   is never an open.
 
@@ -166,24 +170,28 @@ other.
   what kind of device. It knows the event's name, date, budget and notes. It doesn't know who gives to whom.
 - **The organizer's device after the draw.** The links stay in its localStorage until forgotten. Anyone with that
   device can open them, which again shows in each link's history.
+- **Deleted data, for a while.** Deleted rows stay on disk as dead tuples until PostgreSQL vacuums them, and in its
+  WAL and in backups until those rotate. They hold what the live rows do (ciphertext and the participant list),
+  never a pair.
 - **The randomness after the fallback.** Rejection sampling is uniform. When the rules are so tight that it fails
   and the search takes over, the result is random but not exactly uniform. With family-sized groups this is rare.
 
 ## Deploying
 
 HTTPS is required: WebCrypto only works in a secure context. The app is one container serving the web app and the
-API on one port; put it behind your reverse proxy, which terminates TLS.
+API on one port, plus PostgreSQL; put it behind your reverse proxy, which terminates TLS.
 
 ### With Docker Compose
 
 ```sh
-cp .env.example .env     # optional: set ORGANIZER_CODE, RETENTION_DAYS…
-docker compose up -d --build
+cp deploy/.env.example deploy/.env     # set the three passwords (openssl rand -hex 32 each), ORGANIZER_CODE…
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
 ```
 
-The container listens on `127.0.0.1:3000` (`PUBLISH_PORT`). It runs with a read-only root filesystem, no
-capabilities and the database in the `amigo-invisible-data` volume. `TRUST_PROXY` defaults to `true` there, so the
-rate limits count the address your proxy forwards. Then point the proxy at it.
+This runs PostgreSQL 18 (not published), the migrations once as `psst_owner`, then the server as `psst_app`. The
+server listens on `127.0.0.1:3000` (`PUBLISH_PORT`), with a read-only root filesystem and no capabilities.
+`TRUST_PROXY` defaults to `true` there, so the rate limits count the address your proxy forwards. Then point the
+proxy at it.
 
 Caddy:
 
@@ -209,46 +217,52 @@ Traefik: route the host to the container's port 3000, as for any HTTP service.
 
 Whatever the proxy, don't add analytics or third-party scripts, and keep its access logs short-lived.
 
-**Backups**: the volume holds one SQLite file. Back it up with `sqlite3 amigo-invisible.sqlite ".backup copy.sqlite"`,
-or stop the container and copy the volume. A backup holds what the database does: ciphertext and the participant list,
-never a pair.
+**Backups**: `docker compose -f deploy/docker-compose.yml exec postgres pg_dump -U postgres psst > psst.sql`. A backup
+holds what the database does: ciphertext and the participant list, never a pair. Losing the database means drawing
+again and sending new links.
 
 ### On Kubernetes
 
-The Helm chart in `helm-charts/psst` deploys it with one replica (SQLite has one writer, so rollouts use
-`Recreate`). It runs on a PersistentVolumeClaim, with an optional Gateway API `HTTPRoute` and an optional
-NetworkPolicy: ingress from the gateway only, no egress at all. The release workflow builds the image and writes its
-tag into the chart; Argo CD deploys it. See [docs/delivery.md](docs/delivery.md).
+The umbrella chart in `helm-charts/psst` puts together the migrations (`db/helm-chart`: a Sync-hook Job, as the
+owner) and the server (`apps/server/helm-chart`: a Deployment with rolling updates, an optional Gateway API
+`HTTPRoute` and an optional NetworkPolicy, ingress from the gateway only and egress to DNS and PostgreSQL only). The
+release workflow builds both images and writes their tags into the chart; Argo CD deploys it. See
+[docs/delivery.md](docs/delivery.md).
 
 ## Configuration
 
-Every setting is optional; see [.env.example](.env.example).
+See [.env.example](.env.example). Only `APP_DATABASE_URL` is required.
 
-| Variable         | Default             | What it does                                                                     |
-| ---------------- | ------------------- | -------------------------------------------------------------------------------- |
-| `HOST`, `PORT`   | `127.0.0.1`, `3000` | Where the server listens (the image sets `HOST=0.0.0.0`)                         |
-| `DATA_DIR`       | `.local-data`       | The SQLite database's directory (`/data` in the image)                           |
-| `RETENTION_DAYS` | `60`                | Days after the event's date (or last change, without a date) before it's deleted |
-| `TRUST_PROXY`    | `false`             | Behind a proxy: rate-limit by the last `X-Forwarded-For` entry (memory only)     |
-| `ORGANIZER_CODE` | (none)              | If set, creating an event asks for it                                            |
-| `LOG_LEVEL`      | `info`              | `fatal` … `trace`, or `silent`                                                   |
-| `DEMO`           | `false`             | Seed the fictional demo event and print its admin link (`pnpm demo` sets it)     |
+| Variable           | Default             | What it does                                                                     |
+| ------------------ | ------------------- | -------------------------------------------------------------------------------- |
+| `APP_DATABASE_URL` | (required)          | The server's connection, as `psst_app`; it refuses the owner's                   |
+| `DATABASE_URL`     | (migrations only)   | The owner's connection (`psst_owner`), for dbmate                                |
+| `HOST`, `PORT`     | `127.0.0.1`, `3000` | Where the server listens (the image sets `HOST=0.0.0.0`)                         |
+| `RETENTION_DAYS`   | `60`                | Days after the event's date (or last change, without a date) before it's deleted |
+| `TRUST_PROXY`      | `false`             | Behind a proxy: rate-limit by the last `X-Forwarded-For` entry (memory only)     |
+| `ORGANIZER_CODE`   | (none)              | If set, creating an event asks for it                                            |
+| `LOG_LEVEL`        | `info`              | `fatal` … `trace`, or `silent`                                                   |
+| `DEMO`             | `false`             | Seed the fictional demo event and print its admin link (`pnpm demo` sets it)     |
 
 ## Development
 
 ```text
 packages/domain   Pure and isomorphic: config schema, edits, matching, explanations, payloads, AES-GCM envelopes
 apps/web          Vite + Preact: the organizer's pages and the participant's envelope; draws and encrypts
-apps/server       Fastify + SQLite: the API, the web app's files, security headers, rate limits, retention, demo
+apps/server       Fastify + Kysely: the API, the web app's files, security headers, rate limits, retention, demo
+db                SQL migrations (dbmate), the schema dump, the migration image and its chart, local roles
 e2e               Playwright, against the production build, on phone viewports
-helm-charts/psst  The Helm chart Argo CD deploys
+helm-charts/psst  The umbrella chart Argo CD deploys
 ```
 
 | Command                           | What it does                                                                  |
 | --------------------------------- | ----------------------------------------------------------------------------- |
 | `pnpm dev`                        | Vite on :5173 (proxying `/api`) and the server on :3000, rebuilt on change    |
 | `pnpm build` · `pnpm build:check` | Production builds · type check                                                |
-| `pnpm test`                       | Unit and API tests (Vitest)                                                   |
+| `pnpm db:up` · `pnpm db:down`     | Start or stop the local PostgreSQL 18 (Docker, with production's roles)       |
+| `pnpm db:migrate` · `pnpm db:new` | Apply migrations (refreshes `db/schema.sql`) · new migration                  |
+| `pnpm db:types`                   | Regenerate the Kysely types from the local database                           |
+| `pnpm test` · `pnpm test:db`      | Unit tests · the server's API and secrecy tests on PostgreSQL (Vitest)        |
 | `pnpm test:e2e`                   | Playwright (first `pnpm --filter @psst/e2e exec playwright install chromium`) |
 | `pnpm lint` · `pnpm format`       | oxlint (type-aware) and markdownlint · Prettier                               |
 | `pnpm release:note`               | Add a changeset (CI requires one per pull request)                            |
@@ -263,6 +277,8 @@ The tests cover:
   moved to another envelope.
 - **API**: opens are recorded only by the POST; the GET returns the giver's name and nothing else. Also covered:
   admin auth, concurrency, upload checks, re-draws, deletion, rate limits, headers, log contents and retention.
-- **Secrecy at rest**: full draws, a re-draw and opens, then a scan of the raw SQLite files for every receiver's name.
+- **Secrecy at rest**: full draws, a re-draw and opens. Then every row of every table is checked for receivers'
+  names beyond the participant list, and the tables' files on disk (dead rows included) for anything shaped like a
+  payload or a key.
 - **End to end**: the organizer creates an event, adds the family, draws and copies a link. A link preview doesn't
   count as an open. The participant reveals, and the organizer sees the open and the re-draw warning.

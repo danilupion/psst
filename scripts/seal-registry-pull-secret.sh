@@ -6,8 +6,9 @@
 # never argv or the environment. Adapted from kalenda's.
 #
 # Usage: scripts/seal-registry-pull-secret.sh <path-to-gitops>
-# Run it in a terminal: it asks for the pull robot's secret (input hidden), shown by Harbor when the robot is made in
-# the psst project (Robot Accounts: robot$psst+psst-pull, pull only). It replaces an existing pull secret.
+# Run it in a terminal: it asks for the pull robot's secret (input hidden), shown by Harbor when the robot was made
+# (a system robot, Administration → Robot Accounts: robot$psst-pull, pull only on the psst project). It replaces an
+# existing pull secret.
 # CHECK_ONLY=1 checks the secret and seals nothing. KUBESEAL_ARGS="--cert <file>" seals against another certificate.
 set -euo pipefail
 set +x # a trace would print the secret
@@ -23,7 +24,7 @@ read -r -a KUBESEAL_ARGS <<<"${KUBESEAL_ARGS:-$CLUSTER_SEAL_ARGS}"
 APP_DIR="$GITOPS/clusters/danilupion-com/resources/apps/psst/secrets"
 REGISTRY_HOST=harbor.danilupion.com
 # shellcheck disable=SC2016 # a literal $: Harbor's robot prefix
-REGISTRY_ROBOT='robot$psst+psst-pull'
+REGISTRY_ROBOT='robot$psst-pull'
 REGISTRY_PULL_SECRET=psst-harbor-pull
 # The one image the cluster pulls.
 PROBE=psst/server

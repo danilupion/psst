@@ -6,8 +6,8 @@ export interface ServerConfig {
   host: string;
   port: number;
   logLevel: string;
-  /** Where the SQLite database lives (one file, plus its WAL while running). */
-  dataDir: string;
+  /** psst_app's connection string: the server's role, which owns nothing (never the owner's, the migrations'). */
+  appDatabaseUrl: string;
   /** Events, their envelopes and opens are deleted this many days after the event's date. */
   retentionDays: number;
   /**
@@ -51,6 +51,14 @@ const integer = (
   return parsed;
 };
 
+const required = (env: NodeJS.ProcessEnv, name: string): string => {
+  const value = env[name];
+  if (!value) {
+    throw new Error(`${name} is not set`);
+  }
+  return value;
+};
+
 const defaultWebRoot = (): string => {
   const require = createRequire(import.meta.url);
   return join(dirname(require.resolve('@psst/web/package.json')), 'dist');
@@ -73,7 +81,7 @@ export const loadConfig = (env: NodeJS.ProcessEnv): ServerConfig => {
     host: env.HOST ?? '127.0.0.1',
     port: integer(env.PORT, 3000, 'PORT', 1, 65_535),
     logLevel,
-    dataDir: resolve(env.DATA_DIR ?? '.local-data'),
+    appDatabaseUrl: required(env, 'APP_DATABASE_URL'),
     retentionDays: integer(env.RETENTION_DAYS, 60, 'RETENTION_DAYS', 1, 3_650),
     trustProxy: flag(env.TRUST_PROXY, 'TRUST_PROXY'),
     organizerCode,

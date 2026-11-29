@@ -1,42 +1,12 @@
-import { family } from '@psst/domain/testing/family';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { deviceLabel } from './device.js';
 import { deleteAfter } from './store.js';
-import { createEvent, DETAILS, drawEvent, harness } from './testing/harness.js';
 import { visitorAddress } from './visitor.js';
 
-let close: (() => Promise<void>) | undefined;
-afterEach(async () => {
-  await close?.();
-  close = undefined;
-});
+const DETAILS = { name: 'Navidad', date: '2026-12-24', budget: null, notes: null };
 
-describe('retention', () => {
-  it('deletes events, envelopes and opens N days after the event date', async () => {
-    const server = harness();
-    close = server.close;
-    const f = family({ A: ['Ana', 'Luis'], B: ['Pedro', 'Laura'] });
-    f.config.draws.push(f.classic());
-    const christmas = await createEvent(server.app, { ...DETAILS, date: '2026-12-24' });
-    const [giver] = await drawEvent(server.app, christmas, f.config);
-    await server.app.inject({
-      method: 'POST',
-      url: `/api/envelopes/${giver?.envelopeId}/open`,
-      payload: {},
-    });
-    const later = await createEvent(server.app, { ...DETAILS, date: '2027-01-06' });
-
-    expect(server.store.sweep(60, '2027-02-22')).toBe(0);
-    expect(server.store.sweep(60, '2027-02-23')).toBe(1);
-    expect(server.store.event(christmas.id)).toBeUndefined();
-    expect(server.store.event(later.id)).toBeDefined();
-    const count = (table: string) =>
-      server.db.prepare(`SELECT count(*) FROM ${table}`).pluck().get();
-    expect(count('envelopes')).toBe(0);
-    expect(count('opens')).toBe(0);
-  });
-
+describe('deleteAfter', () => {
   it('counts from the last change when an event has no date', () => {
     expect(
       deleteAfter(

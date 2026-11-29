@@ -1,9 +1,12 @@
-import type Database from 'better-sqlite3';
-
 import { fromBase64Url, toBase64Url } from '@psst/domain/bytes';
 import { type EventConfig, type EventDetails } from '@psst/domain/config';
+import { sql } from 'kysely';
 
-/** Every query the server runs. Times are ISO 8601 strings in UTC. */
+import type { Database } from './db/client.js';
+
+/**
+ * Every query the server runs, as psst_app. Times go in and out as ISO 8601 strings in UTC; dates as YYYY-MM-DD.
+ */
 export interface EventRecord {
   id: string;
   details: EventDetails;
@@ -39,217 +42,228 @@ export interface EnvelopeStatus {
 
 export type Write = 'conflict' | 'missing' | { version: number };
 
-interface EventRow {
-  id: string;
-  name: string;
-  date: string | null;
-  budget: string | null;
-  notes: string | null;
-  config_json: string;
-  admin_token_hash: Buffer;
-  version: number;
-  drawn_version: number | null;
-  created_at: string;
-  updated_at: string;
-  drawn_at: string | null;
-}
+const iso = (value: Date | string): string => new Date(value).toISOString();
 
-const toRecord = (row: EventRow): EventRecord => ({
-  id: row.id,
-  details: { name: row.name, date: row.date, budget: row.budget, notes: row.notes },
-  config: JSON.parse(row.config_json) as EventConfig,
-  adminTokenHash: row.admin_token_hash,
-  version: row.version,
-  drawnVersion: row.drawn_version,
-  createdAt: row.created_at,
-  updatedAt: row.updated_at,
-  drawnAt: row.drawn_at,
+const detailsColumns = (details: EventDetails, config: EventConfig) => ({
+  name: details.name,
+  date: details.date,
+  budget: details.budget,
+  notes: details.notes,
+  config_json: JSON.stringify(config),
 });
 
-export const createStore = (db: Database.Database) => {
-  const statements = {
-    insertEvent: db.prepare(
-      `INSERT INTO events (id, name, date, budget, notes, config_json, admin_token_hash, version, created_at, updated_at)
-       VALUES (@id, @name, @date, @budget, @notes, @config, @hash, 1, @now, @now)`,
-    ),
-    event: db.prepare('SELECT * FROM events WHERE id = ?'),
-    update: db.prepare(
-      `UPDATE events SET name = @name, date = @date, budget = @budget, notes = @notes, config_json = @config,
-         version = version + 1, updated_at = @now
-       WHERE id = @id AND version = @version`,
-    ),
-    drawn: db.prepare(
-      `UPDATE events SET name = @name, date = @date, budget = @budget, notes = @notes, config_json = @config,
-         version = version + 1, drawn_version = version + 1, updated_at = @now, drawn_at = @now
-       WHERE id = @id AND version = @version`,
-    ),
-    versionOf: db.prepare('SELECT version FROM events WHERE id = ?').pluck(),
-    deleteEnvelopes: db.prepare('DELETE FROM envelopes WHERE event_id = ?'),
-    insertEnvelope: db.prepare(
-      `INSERT INTO envelopes (id, event_id, giver_id, giver_name, iv, ciphertext, created_at)
-       VALUES (@id, @eventId, @giverId, @giverName, @iv, @ciphertext, @now)`,
-    ),
-    deleteEvent: db.prepare('DELETE FROM events WHERE id = ?'),
-    meta: db.prepare('SELECT giver_name AS giverName FROM envelopes WHERE id = ?'),
-    sealed: db.prepare('SELECT iv, ciphertext FROM envelopes WHERE id = ?'),
-    insertOpen: db.prepare(
-      'INSERT INTO opens (envelope_id, opened_at, device_label) VALUES (?, ?, ?)',
-    ),
-    opens: db.prepare(
-      'SELECT opened_at AS at, device_label AS device FROM opens WHERE envelope_id = ? ORDER BY opened_at, rowid',
-    ),
-    status: db.prepare(
-      `SELECT e.id AS envelopeId, e.giver_id AS giverId, e.giver_name AS giverName,
-         (SELECT count(*) FROM opens o WHERE o.envelope_id = e.id) AS opens,
-         (SELECT o.opened_at FROM opens o WHERE o.envelope_id = e.id ORDER BY o.opened_at, o.rowid LIMIT 1) AS firstAt,
-         (SELECT o.device_label FROM opens o WHERE o.envelope_id = e.id ORDER BY o.opened_at, o.rowid LIMIT 1)
-           AS firstDevice
-       FROM envelopes e WHERE e.event_id = ? ORDER BY e.rowid`,
-    ),
-    sweep: db.prepare(
-      `DELETE FROM events
-       WHERE date(coalesce(date, substr(updated_at, 1, 10)), '+' || @days || ' days') < @today`,
-    ),
+export const createStore = (db: Database) => {
+  const missingOrConflict = async (id: string): Promise<'conflict' | 'missing'> => {
+    const found = await db
+      .selectFrom('app.events')
+      .select('id')
+      .where('id', '=', id)
+      .executeTakeFirst();
+    return found ? 'conflict' : 'missing';
   };
-
-  // Deleted rows are zeroed in place (secure_delete); this also empties the WAL, where older copies of the pages
-  // could still be.
-  const truncateWal = (): void => {
-    db.pragma('wal_checkpoint(TRUNCATE)');
-  };
-
-  const detailsParams = (details: EventDetails, config: EventConfig) => ({
-    name: details.name,
-    date: details.date,
-    budget: details.budget,
-    notes: details.notes,
-    config: JSON.stringify(config),
-  });
-
-  const missingOrConflict = (id: string): 'conflict' | 'missing' =>
-    statements.versionOf.get(id) === undefined ? 'missing' : 'conflict';
 
   return {
-    createEvent: (
+    createEvent: async (
       id: string,
       details: EventDetails,
       config: EventConfig,
       hash: Buffer,
       now: string,
-    ): void => {
-      statements.insertEvent.run({ id, hash, now, ...detailsParams(details, config) });
+    ): Promise<void> => {
+      await db
+        .insertInto('app.events')
+        .values({
+          id,
+          ...detailsColumns(details, config),
+          admin_token_hash: hash,
+          created_at: now,
+          updated_at: now,
+        })
+        .execute();
     },
 
-    event: (id: string): EventRecord | undefined => {
-      const row = statements.event.get(id) as EventRow | undefined;
-      return row ? toRecord(row) : undefined;
+    event: async (id: string): Promise<EventRecord | undefined> => {
+      const row = await db
+        .selectFrom('app.events')
+        .selectAll()
+        .where('id', '=', id)
+        .executeTakeFirst();
+      if (!row) {
+        return undefined;
+      }
+      return {
+        id: row.id,
+        details: { name: row.name, date: row.date, budget: row.budget, notes: row.notes },
+        config: row.config_json as unknown as EventConfig,
+        adminTokenHash: row.admin_token_hash,
+        version: row.version,
+        drawnVersion: row.drawn_version,
+        createdAt: iso(row.created_at),
+        updatedAt: iso(row.updated_at),
+        drawnAt: row.drawn_at === null ? null : iso(row.drawn_at),
+      };
     },
 
     /** Saves edits, if nobody else saved since `version` (optimistic concurrency). */
-    update: (
+    update: async (
       id: string,
       version: number,
       details: EventDetails,
       config: EventConfig,
       now: string,
-    ): Write => {
-      const { changes } = statements.update.run({
-        id,
-        version,
-        now,
-        ...detailsParams(details, config),
-      });
-      return changes === 1 ? { version: version + 1 } : missingOrConflict(id);
+    ): Promise<Write> => {
+      const result = await db
+        .updateTable('app.events')
+        .set({ ...detailsColumns(details, config), version: version + 1, updated_at: now })
+        .where('id', '=', id)
+        .where('version', '=', version)
+        .executeTakeFirst();
+      return result.numUpdatedRows === 1n ? { version: version + 1 } : missingOrConflict(id);
     },
 
     /**
-     * A draw: the config it was drawn from and the new envelopes, replacing every earlier envelope (and their opens)
-     * in one transaction.
+     * A draw: the config it was drawn from and the new envelopes, replacing every earlier envelope (and their opens,
+     * by cascade) in one transaction.
      */
-    replaceEnvelopes: db.transaction(
-      (
-        id: string,
-        version: number,
-        details: EventDetails,
-        config: EventConfig,
-        envelopes: readonly EnvelopeUpload[],
-        now: string,
-      ): Write => {
-        const { changes } = statements.drawn.run({
-          id,
-          version,
-          now,
-          ...detailsParams(details, config),
-        });
-        if (changes !== 1) {
-          return missingOrConflict(id);
+    replaceEnvelopes: async (
+      id: string,
+      version: number,
+      details: EventDetails,
+      config: EventConfig,
+      envelopes: readonly EnvelopeUpload[],
+      now: string,
+    ): Promise<Write> => {
+      const written = await db.transaction().execute(async (trx) => {
+        const result = await trx
+          .updateTable('app.events')
+          .set({
+            ...detailsColumns(details, config),
+            version: version + 1,
+            drawn_version: version + 1,
+            updated_at: now,
+            drawn_at: now,
+          })
+          .where('id', '=', id)
+          .where('version', '=', version)
+          .executeTakeFirst();
+        if (result.numUpdatedRows !== 1n) {
+          return false;
         }
-        statements.deleteEnvelopes.run(id);
-        for (const envelope of envelopes) {
-          statements.insertEnvelope.run({
-            id: envelope.envelopeId,
-            eventId: id,
-            giverId: envelope.giverId,
-            giverName: envelope.giverName,
-            iv: Buffer.from(fromBase64Url(envelope.iv)),
-            ciphertext: Buffer.from(fromBase64Url(envelope.ciphertext)),
-            now,
-          });
-        }
-        return { version: version + 1 };
-      },
-    ),
-
-    deleteEvent: (id: string): boolean => {
-      const deleted = statements.deleteEvent.run(id).changes === 1;
-      truncateWal();
-      return deleted;
+        await trx.deleteFrom('app.envelopes').where('event_id', '=', id).execute();
+        await trx
+          .insertInto('app.envelopes')
+          .values(
+            envelopes.map((envelope, position) => ({
+              id: envelope.envelopeId,
+              event_id: id,
+              giver_id: envelope.giverId,
+              giver_name: envelope.giverName,
+              position,
+              iv: Buffer.from(fromBase64Url(envelope.iv)),
+              ciphertext: Buffer.from(fromBase64Url(envelope.ciphertext)),
+              created_at: now,
+            })),
+          )
+          .execute();
+        return true;
+      });
+      return written ? { version: version + 1 } : missingOrConflict(id);
     },
 
-    afterDraw: truncateWal,
+    deleteEvent: async (id: string): Promise<boolean> => {
+      const result = await db.deleteFrom('app.events').where('id', '=', id).executeTakeFirst();
+      return result.numDeletedRows === 1n;
+    },
 
-    status: (eventId: string): EnvelopeStatus[] =>
-      (
-        statements.status.all(eventId) as Array<
-          Omit<EnvelopeStatus, 'firstOpen'> & { firstAt: string | null; firstDevice: string | null }
-        >
-      ).map(({ firstAt, firstDevice, ...rest }) => ({
-        ...rest,
-        firstOpen: firstAt === null ? null : { at: firstAt, device: firstDevice ?? '' },
-      })),
+    status: async (eventId: string): Promise<EnvelopeStatus[]> => {
+      const rows = await db
+        .selectFrom('app.envelopes as e')
+        .leftJoin(
+          (eb) =>
+            eb
+              .selectFrom('app.opens')
+              .select([
+                'envelope_id',
+                sql<string>`count(*)`.as('opens'),
+                sql<Date>`min(opened_at)`.as('first_at'),
+                sql<string>`(array_agg(device_label ORDER BY opened_at))[1]`.as('first_device'),
+              ])
+              .groupBy('envelope_id')
+              .as('o'),
+          (join) => join.onRef('o.envelope_id', '=', 'e.id'),
+        )
+        .select(['e.id', 'e.giver_id', 'e.giver_name', 'o.opens', 'o.first_at', 'o.first_device'])
+        .where('e.event_id', '=', eventId)
+        .orderBy('e.position')
+        .execute();
+      return rows.map((row) => ({
+        envelopeId: row.id,
+        giverId: row.giver_id,
+        giverName: row.giver_name,
+        opens: Number(row.opens ?? 0),
+        firstOpen: row.first_at ? { at: iso(row.first_at), device: row.first_device ?? '' } : null,
+      }));
+    },
 
     /** What a link shows before it's opened: whose it is. Nothing else. */
-    meta: (envelopeId: string): { giverName: string } | undefined =>
-      statements.meta.get(envelopeId) as { giverName: string } | undefined,
+    meta: async (envelopeId: string): Promise<{ giverName: string } | undefined> => {
+      const row = await db
+        .selectFrom('app.envelopes')
+        .select('giver_name')
+        .where('id', '=', envelopeId)
+        .executeTakeFirst();
+      return row ? { giverName: row.giver_name } : undefined;
+    },
 
     /** Records an open, then hands over the ciphertext and every open so far (this one included). */
-    open: db.transaction(
-      (
-        envelopeId: string,
-        device: string,
-        now: string,
-      ): { ciphertext: string; iv: string; opens: Open[] } | undefined => {
-        const sealed = statements.sealed.get(envelopeId) as
-          { ciphertext: Buffer; iv: Buffer } | undefined;
+    open: async (
+      envelopeId: string,
+      device: string,
+      now: string,
+    ): Promise<{ ciphertext: string; iv: string; opens: Open[] } | undefined> =>
+      db.transaction().execute(async (trx) => {
+        const sealed = await trx
+          .selectFrom('app.envelopes')
+          .select(['iv', 'ciphertext'])
+          .where('id', '=', envelopeId)
+          .executeTakeFirst();
         if (!sealed) {
           return undefined;
         }
-        statements.insertOpen.run(envelopeId, now, device);
+        await trx
+          .insertInto('app.opens')
+          .values({ envelope_id: envelopeId, opened_at: now, device_label: device })
+          .execute();
+        const opens = await trx
+          .selectFrom('app.opens')
+          .select(['opened_at', 'device_label'])
+          .where('envelope_id', '=', envelopeId)
+          .orderBy('opened_at')
+          .execute();
         return {
           iv: toBase64Url(sealed.iv),
           ciphertext: toBase64Url(sealed.ciphertext),
-          opens: statements.opens.all(envelopeId) as Open[],
+          opens: opens.map((open) => ({ at: iso(open.opened_at), device: open.device_label })),
         };
-      },
-    ),
+      }),
 
     /** Deletes every event whose date (or last change, without one) is more than `days` days before `today`. */
-    sweep: (days: number, today: string): number => {
-      const { changes } = statements.sweep.run({ days, today });
-      if (changes > 0) {
-        truncateWal();
-      }
-      return changes;
+    sweep: async (days: number, today: string): Promise<number> => {
+      const result = await db
+        .deleteFrom('app.events')
+        .where(
+          sql<boolean>`coalesce(date, (updated_at AT TIME ZONE 'UTC')::date) + ${days}::integer < ${today}::date`,
+        )
+        .executeTakeFirst();
+      return Number(result.numDeletedRows);
+    },
+
+    /** Whether the connection logs in as the schema's owner: the server must not (the owner runs migrations only). */
+    connectedAsOwner: async (): Promise<boolean> => {
+      const { rows } = await sql<{ owner: boolean }>`
+        SELECT pg_get_userbyid(nspowner) = current_user AS owner FROM pg_namespace WHERE nspname = 'app'
+      `.execute(db);
+      return rows[0]?.owner ?? false;
     },
   };
 };

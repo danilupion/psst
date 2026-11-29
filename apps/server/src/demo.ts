@@ -49,10 +49,10 @@ export const DEMO_CONFIG: EventConfig = {
 };
 
 /** Creates the demo event and returns its admin link's path and fragment. */
-export const seedDemo = (store: Store, now: Date): string => {
+export const seedDemo = async (store: Store, now: Date): Promise<string> => {
   const id = toBase64Url(randomBytes(16));
   const token = toBase64Url(randomBytes(32));
-  store.createEvent(
+  await store.createEvent(
     id,
     {
       name: 'Navidad 2026 familia (demo)',

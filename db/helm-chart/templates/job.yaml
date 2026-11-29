@@ -1,0 +1,42 @@
+{{- if .Values.enabled }}
+# Runs on every sync, after the Secrets (sync wave -2 in gitops) and before the Deployments (wave 0), so the schema is
+# migrated before new pods start. Not a PreSync hook: on a first sync, PreSync would run before the Secrets exist. A
+# failed migration rolls back (each runs in a transaction) and stops the sync; old pods keep serving.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "psst-migrations.fullname" . }}
+  labels:
+    {{- include "psst-migrations.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: '-1'
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+spec:
+  backoffLimit: {{ .Values.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "psst-migrations.selectorLabels" . | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: migrations
+          image: "{{ .Values.image.repository }}:{{ required "image.tag is required" .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          env:
+            # The owner's connection string (psst_owner), sealed in gitops.
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "databaseUrlSecret.name is required" .Values.databaseUrlSecret.name }}
+                  key: {{ .Values.databaseUrlSecret.key }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+{{- end }}

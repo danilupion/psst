@@ -1,0 +1,73 @@
+# Amigo Invisible on one host, for a server with a reverse proxy in front (HTTPS is required: WebCrypto only works in
+# a secure context): PostgreSQL, the migrations (run once, as the owner, before the server starts) and the server (as
+# psst_app, which owns nothing). See README.md, "Deploying with Docker Compose".
+#
+#   cp deploy/.env.example deploy/.env    # then set the three passwords (openssl rand -hex 32 each)
+#   docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
+#
+# The server's port is published on 127.0.0.1 only: the proxy on this host reaches it, nothing else does. Postgres
+# is not published at all.
+
+name: amigo-invisible
+
+services:
+  postgres:
+    image: postgres:18.6@sha256:edb0c08dc33befd0262ab3b5cf1c4f3f8cfd8b09e88c05b45adee29d6761ddb6
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=scram-sha-256
+      PSST_OWNER_PASSWORD: ${PSST_OWNER_PASSWORD:?set PSST_OWNER_PASSWORD in deploy/.env}
+      PSST_APP_PASSWORD: ${PSST_APP_PASSWORD:?set PSST_APP_PASSWORD in deploy/.env}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ../db/local/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d psst']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrations:
+    build:
+      context: ..
+      dockerfile: db/Dockerfile
+    environment:
+      DATABASE_URL: postgres://psst_owner:${PSST_OWNER_PASSWORD}@postgres:5432/psst?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: 'no'
+
+  server:
+    build:
+      context: ..
+      dockerfile: apps/server/Dockerfile
+    restart: unless-stopped
+    environment:
+      APP_DATABASE_URL: postgres://psst_app:${PSST_APP_PASSWORD}@postgres:5432/psst?sslmode=disable
+      RETENTION_DAYS: ${RETENTION_DAYS:-60}
+      # Behind the proxy: rate limits count the address it forwards (never stored or logged).
+      TRUST_PROXY: ${TRUST_PROXY:-true}
+      ORGANIZER_CODE: ${ORGANIZER_CODE:-}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - '127.0.0.1:${PUBLISH_PORT:-3000}:3000'
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:3000/healthz']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  postgres-data:

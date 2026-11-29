@@ -3,7 +3,9 @@
   "extends": "@slango.configs/typescript/node.json",
   "compilerOptions": {
     "noEmit": true,
-    "lib": ["ES2023", "DOM"]
+    "lib": ["ES2023", "DOM"],
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": false
   },
   "include": ["**/*.ts"],
   "exclude": ["node_modules"]

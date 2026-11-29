@@ -118,6 +118,11 @@ jobs:
 
       - name: Lint Helm charts
         run: |
+          for chart in apps/*/helm-chart db/helm-chart; do
+            helm lint --strict "$chart"
+          done
+          # The subcharts aren't committed: built from their sources, as Argo CD does.
+          helm dependency build helm-charts/psst
           helm lint --strict helm-charts/psst --values helm-charts/psst/ci/example-values.yaml
 
       - name: Check types
@@ -147,7 +152,7 @@ jobs:
   # write token, so it installs and runs nothing from the PR: it only checks the file's shape and pushes it.
   renovate-changeset:
     name: Renovate changeset
-    needs: [checks, e2e]
+    needs: [checks, database, e2e]
     if: needs.checks.outputs.renovate-changeset == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -194,12 +199,27 @@ jobs:
             commit --amend --no-edit
           git push --force-with-lease
 
-  # The organizer's draw and a participant's reveal, end to end: the production build, in headless Chromium.
-  e2e:
-    name: End to end
+  # The server's database tests on psst_test, as the roles production has (db/local/init.sh); then the schema dump and
+  # the Kysely types must be what the migrations make.
+  database:
+    name: Database
     if: github.event.pull_request.draft != true
     runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]' || '["self-hosted", "juggernaut"]') }}
-    timeout-minutes: 30
+    timeout-minutes: 20
+    services:
+      postgres:
+        # The cluster runs Postgres 18.6 too.
+        image: postgres:18.6@sha256:edb0c08dc33befd0262ab3b5cf1c4f3f8cfd8b09e88c05b45adee29d6761ddb6
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=scram-sha-256
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     steps:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -207,6 +227,58 @@ jobs:
       - uses: ./.github/actions/setup-node
       - uses: ./.github/actions/setup-pnpm
       - uses: ./.github/actions/install-pnpm-dependencies
+
+      - name: Create roles and databases
+        uses: ./.github/actions/psst-database
+        with:
+          container: ${{ job.services.postgres.id }}
+          port: ${{ job.services.postgres.ports['5432'] }}
+
+      - name: Database tests
+        run: pnpm test:db
+
+      - name: Schema dump and Kysely types are up to date
+        run: |
+          pnpm exec dbmate --migrations-dir db/migrations --no-dump-schema up
+          pnpm db:dump
+          pnpm db:types
+          if ! git diff --exit-code -- db/schema.sql apps/server/src/db/generated.ts; then
+            echo "::error::Run 'pnpm db:migrate && pnpm db:types' and commit db/schema.sql and the generated types."
+            exit 1
+          fi
+
+  # The organizer's draw and a participant's reveal, end to end: the production build, in headless Chromium.
+  e2e:
+    name: End to end
+    if: github.event.pull_request.draft != true
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]' || '["self-hosted", "juggernaut"]') }}
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18.6@sha256:edb0c08dc33befd0262ab3b5cf1c4f3f8cfd8b09e88c05b45adee29d6761ddb6
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=scram-sha-256
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-pnpm
+      - uses: ./.github/actions/install-pnpm-dependencies
+
+      - name: Create roles and databases
+        uses: ./.github/actions/psst-database
+        with:
+          container: ${{ job.services.postgres.id }}
+          port: ${{ job.services.postgres.ports['5432'] }}
 
       - name: Cache Playwright browsers
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -218,7 +290,6 @@ jobs:
       - name: Install Chromium
         run: pnpm --filter @psst/e2e exec playwright install --with-deps --only-shell chromium
 
-      # turbo builds the server and the web app first (turbo.json, test:e2e).
       - name: End-to-end tests
         run: pnpm test:e2e
 

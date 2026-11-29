@@ -8,8 +8,8 @@
     "build:check": "tsc --noEmit",
     "lint": "oxlint --type-aware --max-warnings 0 .",
     "lint:fix": "oxlint --type-aware --fix --max-warnings 0 .",
-    "test:e2e": "playwright test",
-    "test:e2e:ui": "playwright test --ui"
+    "test:e2e": "node setup.ts && playwright test",
+    "test:e2e:ui": "node setup.ts && playwright test --ui"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1",
@@ -17,8 +17,11 @@
     "@slango.configs/oxlint": "0.1.16",
     "@slango.configs/typescript": "3.0.1",
     "@types/node": "26.6.11",
+    "@types/pg": "8.23.1",
+    "dbmate": "2.38.1",
     "oxlint": "1.95.0",
     "oxlint-tsgolint": "7.0.2009",
+    "pg": "8.23.1",
     "typescript": "7.0.2"
   }
 }

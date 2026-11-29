@@ -1,21 +1,14 @@
 import { openEnvelope } from '@psst/domain/envelope';
 import { uploadOf } from '@psst/domain/seal';
 import { family } from '@psst/domain/testing/family';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 
-import { API_CSP, PAGE_CSP } from './security.js';
-import {
-  auth,
-  createEvent,
-  DETAILS,
-  drawEvent,
-  eventOf,
-  harness,
-  IPHONE,
-} from './testing/harness.js';
+import { API_CSP, PAGE_CSP } from '../src/security.js';
+import { auth, createEvent, DETAILS, drawEvent, eventOf, harness, IPHONE } from './harness.js';
 
 const households = () =>
   family({
@@ -30,9 +23,9 @@ const withDraws = () => {
   return f;
 };
 
-let running: Array<ReturnType<typeof harness>> = [];
-const start = (options: Parameters<typeof harness>[0] = {}) => {
-  const server = harness(options);
+let running: Array<Awaited<ReturnType<typeof harness>>> = [];
+const start = async (options: Parameters<typeof harness>[0] = {}) => {
+  const server = await harness(options);
   running.push(server);
   return server;
 };
@@ -43,7 +36,7 @@ afterEach(async () => {
 
 describe('events', () => {
   it('creates an event whose admin token is the only way in', async () => {
-    const { app, db } = start();
+    const { app, db } = await start();
     const event = await createEvent(app);
     expect(event.id).toMatch(/^[\w-]{22}$/u);
     expect(event.adminToken).toMatch(/^[\w-]{43}$/u);
@@ -57,13 +50,16 @@ describe('events', () => {
     expect(ok.json()).toMatchObject({ details: DETAILS, version: 1, drawnAt: null, envelopes: [] });
 
     // Only a hash of the token is stored.
-    const stored = db.prepare('SELECT admin_token_hash FROM events').pluck().get() as Buffer;
+    const { admin_token_hash: stored } = await db
+      .selectFrom('app.events')
+      .select('admin_token_hash')
+      .executeTakeFirstOrThrow();
     expect(stored).toHaveLength(32);
     expect(stored.toString('utf8')).not.toContain(event.adminToken);
   });
 
   it('saves edits with optimistic concurrency, and refuses an inconsistent config', async () => {
-    const { app } = start();
+    const { app } = await start();
     const event = await createEvent(app);
     const { config } = households();
     const url = `/api/events/${event.id}`;
@@ -99,7 +95,7 @@ describe('events', () => {
   });
 
   it('deletes an event with everything in it', async () => {
-    const { app, db } = start();
+    const { app, db } = await start();
     const event = await createEvent(app);
     const givers = await drawEvent(app, event, withDraws().config);
     const removed = await app.inject({
@@ -108,7 +104,7 @@ describe('events', () => {
       headers: auth(event.adminToken),
     });
     expect(removed.statusCode).toBe(204);
-    expect(db.prepare('SELECT count(*) FROM envelopes').pluck().get()).toBe(0);
+    expect(await db.selectFrom('app.envelopes').select('id').execute()).toEqual([]);
     const meta = await app.inject({
       method: 'GET',
       url: `/api/envelopes/${givers[0]?.envelopeId}`,
@@ -117,7 +113,7 @@ describe('events', () => {
   });
 
   it('asks for the organizer code when one is set', async () => {
-    const { app } = start({ organizerCode: 'turrón-2026' });
+    const { app } = await start({ organizerCode: 'turrón-2026' });
     expect((await app.inject({ method: 'GET', url: '/api/info' })).json()).toEqual({
       organizerCode: true,
       retentionDays: 60,
@@ -145,7 +141,7 @@ describe('events', () => {
 
 describe('draws', () => {
   it('stores one envelope per giver, in the config order, none for who only receives', async () => {
-    const { app } = start();
+    const { app } = await start();
     const event = await createEvent(app);
     const { config } = withDraws();
     await drawEvent(app, event, config);
@@ -164,7 +160,7 @@ describe('draws', () => {
   });
 
   it('refuses envelopes that do not match the givers, their order, or one length', async () => {
-    const { app } = start();
+    const { app } = await start();
     const event = await createEvent(app);
     const { config } = withDraws();
     const givers = await drawEvent(app, event, config);
@@ -193,7 +189,7 @@ describe('draws', () => {
   });
 
   it('re-drawing replaces every envelope and forgets their opens', async () => {
-    const { app, db } = start();
+    const { app, db } = await start();
     const event = await createEvent(app);
     const { config } = withDraws();
     const before = await drawEvent(app, event, config);
@@ -207,7 +203,7 @@ describe('draws', () => {
       const meta = await app.inject({ method: 'GET', url: `/api/envelopes/${old.envelopeId}` });
       expect(meta.statusCode).toBe(404);
     }
-    expect(db.prepare('SELECT count(*) FROM opens').pluck().get()).toBe(0);
+    expect(await db.selectFrom('app.opens').select('envelope_id').execute()).toEqual([]);
     const { envelopes } = await eventOf(app, event);
     expect(envelopes.map((envelope) => envelope.envelopeId)).toEqual(
       after.map((giver) => giver.envelopeId),
@@ -217,7 +213,7 @@ describe('draws', () => {
 
 describe('envelopes', () => {
   it('shows whose a link is without opening it, and only a POST opens it', async () => {
-    const { app } = start();
+    const { app } = await start();
     const event = await createEvent(app);
     const [ana] = await drawEvent(app, event, withDraws().config);
     if (!ana) {
@@ -270,7 +266,7 @@ describe('envelopes', () => {
   });
 
   it('opens only on a JSON request, which a cross-site form cannot send', async () => {
-    const { app } = start();
+    const { app } = await start();
     const event = await createEvent(app);
     const [ana] = await drawEvent(app, event, withDraws().config);
     const url = `/api/envelopes/${ana?.envelopeId}/open`;
@@ -293,7 +289,7 @@ describe('envelopes', () => {
   });
 
   it('answers unknown envelopes with 404, and rate-limits opens', async () => {
-    const { app } = start({ limits: { open: 3 } });
+    const { app } = await start({ limits: { open: 3 } });
     expect((await app.inject({ method: 'GET', url: '/api/envelopes/nope' })).statusCode).toBe(404);
     const unknown = '/api/envelopes/AAAAAAAAAAAAAAAAAAAAAA/open';
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -309,12 +305,12 @@ describe('envelopes', () => {
 
 describe('headers', () => {
   it('sends a strict CSP and no Referer on pages, and no-store data from the API', async () => {
-    const { dir } = start();
-    const webRoot = join(dir, 'web');
+    const webRoot = mkdtempSync(join(tmpdir(), 'psst-web-'));
     mkdirSync(join(webRoot, 'assets'), { recursive: true });
     writeFileSync(join(webRoot, 'index.html'), '<!doctype html><title>Amigo Invisible</title>');
     writeFileSync(join(webRoot, 'assets', 'index-abc123.js'), 'console.log(1)');
-    const { app } = start({ webRoot });
+    onTestFinished(() => rmSync(webRoot, { recursive: true, force: true }));
+    const { app } = await start({ webRoot });
 
     for (const path of ['/', '/admin/abcdefghijklmnopqrstuv', '/s/abcdefghijklmnopqrstuv']) {
       const page = await app.inject({ method: 'GET', url: path });
@@ -351,7 +347,7 @@ describe('logs', () => {
         done();
       },
     });
-    const { app } = start({ logger: { level: 'info', stream } });
+    const { app } = await start({ logger: { level: 'info', stream } });
     const event = await createEvent(app);
     const givers = await drawEvent(app, event, withDraws().config);
     const [ana] = givers;

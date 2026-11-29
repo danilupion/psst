@@ -1,21 +1,24 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "psst.fullname" . }}
+  name: {{ include "psst-server.fullname" . }}
   labels:
-    {{- include "psst.labels" . | nindent 4 }}
+    {{- include "psst-server.labels" . | nindent 4 }}
 spec:
-  # SQLite has one writer: never two pods on the volume, so a rollout stops the old pod before starting the new one.
-  replicas: 1
+  replicas: {{ .Values.replicaCount }}
+  # A new pod is ready before the old one goes, so a rollout doesn't interrupt anyone.
   strategy:
-    type: Recreate
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
-      {{- include "psst.selectorLabels" . | nindent 6 }}
+      {{- include "psst-server.selectorLabels" . | nindent 6 }}
   template:
     metadata:
       labels:
-        {{- include "psst.selectorLabels" . | nindent 8 }}
+        {{- include "psst-server.selectorLabels" . | nindent 8 }}
     spec:
       terminationGracePeriodSeconds: 30
       automountServiceAccountToken: false
@@ -38,8 +41,11 @@ spec:
               value: {{ .Values.service.port | quote }}
             - name: LOG_LEVEL
               value: {{ .Values.logLevel | quote }}
-            - name: DATA_DIR
-              value: /data
+            - name: APP_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "appDatabaseUrlSecret.name is required" .Values.appDatabaseUrlSecret.name }}
+                  key: {{ .Values.appDatabaseUrlSecret.key }}
             - name: RETENTION_DAYS
               value: {{ .Values.retentionDays | quote }}
             # Behind the gateway: rate limits count the address it adds to X-Forwarded-For (memory only).
@@ -66,16 +72,16 @@ spec:
             initialDelaySeconds: 10
             periodSeconds: 20
             failureThreshold: 3
+          lifecycle:
+            preStop:
+              # Keep serving while the endpoint removal reaches the gateway; SIGTERM arrives after the sleep.
+              exec:
+                command: ['sleep', '8']
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
-            - name: data
-              mountPath: /data
             - name: tmp
               mountPath: /tmp
       volumes:
-        - name: data
-          persistentVolumeClaim:
-            claimName: {{ include "psst.fullname" . }}-data
         - name: tmp
           emptyDir: {}
