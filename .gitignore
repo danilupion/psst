@@ -1,0 +1,40 @@
+# IDEs and editors
+.idea
+.vscode
+*.sw?
+
+# Logs
+*.log
+
+# Build outputs
+dist/
+tsconfig.tsbuildinfo
+tsconfig.*.tsbuildinfo
+
+# Dependencies
+node_modules/
+
+# Tests
+coverage
+playwright-report/
+test-results/
+
+# Env files
+.env
+.env.*
+!.env.example
+*.local
+
+# Local SQLite databases (development, demo, tests)
+.local-data/
+*.sqlite
+*.sqlite-*
+
+# Built by `helm dependency build` / `helm package`
+helm-charts/*/charts/
+*.tgz
+
+# Misc
+.DS_Store
+.turbo
+tmp

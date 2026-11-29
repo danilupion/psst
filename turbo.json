@@ -1,0 +1,27 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "ui": "tui",
+  "agentGuidance": false,
+  "tasks": {
+    "dev": { "dependsOn": ["^build"], "persistent": true },
+    "build": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", ".env*"],
+      "outputs": ["dist/**"]
+    },
+    "build:watch": { "dependsOn": ["^build"], "persistent": true },
+    "build:check": { "dependsOn": ["^build"] },
+    "check": { "dependsOn": ["lint", "test", "build:check"], "outputs": [] },
+    "lint": { "dependsOn": ["^build"] },
+    "lint:fix": { "dependsOn": ["^build"] },
+    "test": { "dependsOn": ["^build"] },
+    "test:e2e": {
+      "dependsOn": ["^build", "@psst/server#build"],
+      "cache": false,
+      "passThroughEnv": ["CI", "PLAYWRIGHT_*"]
+    },
+    "docker:build": { "cache": false },
+    "docker:push": { "dependsOn": ["docker:build"], "cache": false }
+  },
+  "globalPassThroughEnv": ["DOCKER_REGISTRY", "DOCKER_PLATFORM", "DOCKER_TAG_SUFFIX"]
+}

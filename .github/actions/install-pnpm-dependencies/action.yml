@@ -1,0 +1,18 @@
+name: Install Dependencies
+description: Install pnpm dependencies from the lockfile
+runs:
+  using: composite
+  steps:
+    - name: Install Dependencies
+      shell: bash
+      run: |
+        # The self-hosted runner mounts a persistent pnpm store at PNPM_STORE_DIR (its RunnerDeployment in gitops).
+        # pnpm doesn't read that variable, and its default store is under PNPM_HOME, which pnpm/action-setup points at
+        # the job's own directory: without --store-dir every run downloaded every package. A GitHub-hosted run
+        # (Renovate PRs) has no such store and downloads afresh.
+        store=()
+        if [ -n "${PNPM_STORE_DIR:-}" ] && [ -d "$PNPM_STORE_DIR" ] && [ -w "$PNPM_STORE_DIR" ]; then
+          store=(--store-dir "$PNPM_STORE_DIR")
+          echo "Using the persistent pnpm store at $PNPM_STORE_DIR"
+        fi
+        pnpm install --frozen-lockfile --prefer-offline "${store[@]}"

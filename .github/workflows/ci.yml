@@ -1,0 +1,233 @@
+name: 🧪 CI
+
+# No pull_request_target: it would run Renovate PRs' new dependency versions (install scripts included) with a token
+# that can write to the repository.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  TURBO_TELEMETRY_DISABLED: 1
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # Superseded PR runs are cancelled; runs on main finish, because the release workflow follows each one.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Runners, as kalenda's: every pull request runs on a GitHub-hosted runner (hosted minutes are metered, the repository
+# being private). The self-hosted runner holds the registry credentials and the pnpm store shared with other
+# repositories, and takes only workflows from main: its own job-started hook refuses pull requests. `runs-on` can't read
+# `env`, hence the repeated expression.
+jobs:
+  checks:
+    name: Checks
+    if: github.event.pull_request.draft != true
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]' || '["self-hosted", "juggernaut"]') }}
+    timeout-minutes: 30
+    env:
+      # Each turbo command records the tasks it ran, so the cache saved below keeps only what this run used.
+      TURBO_RUN_SUMMARY: true
+    outputs:
+      renovate-changeset: ${{ steps.renovate.outputs.created }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history: the changeset checks diff against the base.
+          fetch-depth: 0
+
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-pnpm
+      - uses: ./.github/actions/install-pnpm-dependencies
+
+      # Keyed by sha; restore-keys falls back to the latest, and turbo's own hashing decides what is still valid.
+      # Saved at the end, pruned to what this run used, and only when it added something.
+      - name: Restore the Turborepo cache
+        id: turbo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo
+          key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: |
+            turbo-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: List what the cache restored
+        run: mkdir -p .turbo/cache && ls .turbo/cache > "$RUNNER_TEMP/turbo-restored.txt"
+
+      # Renovate PRs get theirs from the renovate-changeset job below.
+      - name: Require a changeset
+        if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'renovate[bot]'
+        run: |
+          if ! pnpm release:check; then
+            echo "::error::Missing changeset. Run 'pnpm release:note', or 'pnpm release:empty' for docs- or CI-only changes."
+            exit 1
+          fi
+
+      # Not on main's first push, which has no base (before is all zeros): the first release ships every deployable,
+      # since the umbrella chart has no image tags yet.
+      - name: Every changed deployable is released
+        if: >-
+          github.event_name != 'workflow_dispatch' &&
+          github.event.before != '0000000000000000000000000000000000000000' &&
+          !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'renovate[bot]')
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+        run: scripts/check-deployables-released.sh "$BASE"
+
+      # Worked out here, where the PR's code already runs without a write token; the renovate-changeset job commits it
+      # once every check has passed.
+      - name: Work out the Renovate changeset
+        id: renovate
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.user.login == 'renovate[bot]' &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          BASE: origin/${{ github.base_ref }}
+        run: |
+          scripts/renovate-changeset.sh "$BASE"
+          if [ -n "$(git ls-files --others --exclude-standard -- .changeset)" ]; then
+            echo "created=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload the Renovate changeset
+        if: steps.renovate.outputs.created == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: renovate-changeset
+          path: .changeset/renovate-*.md
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Run Lint
+        run: pnpm lint
+
+      - name: Check formatting
+        run: pnpm format:check
+
+      - name: Setup Helm
+        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+        with:
+          version: v4.3.1
+
+      - name: Lint Helm charts
+        run: |
+          helm lint --strict helm-charts/psst --values helm-charts/psst/ci/example-values.yaml
+
+      - name: Check types
+        run: pnpm build:check
+
+      - name: Run Tests
+        run: pnpm test
+
+      # The production builds, which the type check doesn't cover.
+      - name: Build
+        run: pnpm build
+
+      # Never a red run for the cache's sake: if it fails, nothing is saved.
+      - name: Keep only this run's Turborepo cache
+        id: turbo-prune
+        continue-on-error: true
+        run: node scripts/prune-turbo-cache.mjs "$RUNNER_TEMP/turbo-restored.txt"
+
+      - name: Save the Turborepo cache
+        if: steps.turbo-cache.outputs.cache-hit != 'true' && steps.turbo-prune.outputs.changed == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo
+          key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+
+  # Renovate doesn't write changesets. Once the checks pass, amend the one they worked out into the PR. This job holds a
+  # write token, so it installs and runs nothing from the PR: it only checks the file's shape and pushes it.
+  renovate-changeset:
+    name: Renovate changeset
+    needs: [checks, e2e]
+    if: needs.checks.outputs.renovate-changeset == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.head_ref }}
+          fetch-depth: 0
+
+      - name: Download the changeset
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: renovate-changeset
+          path: ${{ runner.temp }}/renovate-changeset
+
+      - name: Commit and push the changeset
+        env:
+          TESTED: ${{ github.event.pull_request.head.sha }}
+          FROM: ${{ runner.temp }}/renovate-changeset
+          HUSKY: 0
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$TESTED" ]; then
+            echo "::notice::The branch has moved past $TESTED: the run for its new head adds the changeset."
+            exit 0
+          fi
+          for file in "$FROM"/*.md; do
+            # The checks job ran the PR's code, so accept only what scripts/renovate-changeset.sh writes.
+            if ! [[ "$(basename "$file")" =~ ^renovate-[0-9a-f]+\.md$ ]] ||
+              grep -v -x -E -e "(---|'@psst/[a-z0-9-]+': patch|Dependencies bump)?" "$file" | grep -q .; then
+              echo "::error::Unexpected changeset $(basename "$file")"
+              exit 1
+            fi
+            cp "$file" .changeset/
+          done
+          git add .changeset
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+          # --amend keeps Renovate as the author, so Renovate still treats the branch as its own and keeps rebasing it.
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit --amend --no-edit
+          git push --force-with-lease
+
+  # The organizer's draw and a participant's reveal, end to end: the production build, in headless Chromium.
+  e2e:
+    name: End to end
+    if: github.event.pull_request.draft != true
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]' || '["self-hosted", "juggernaut"]') }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-pnpm
+      - uses: ./.github/actions/install-pnpm-dependencies
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('e2e/package.json') }}
+
+      # Headless Chromium only, plus the system libraries it needs (apt, every run; the browser itself is cached).
+      - name: Install Chromium
+        run: pnpm --filter @psst/e2e exec playwright install --with-deps --only-shell chromium
+
+      # turbo builds the server and the web app first (turbo.json, test:e2e).
+      - name: End-to-end tests
+        run: pnpm test:e2e
+
+      - name: Keep the report
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+          retention-days: 7

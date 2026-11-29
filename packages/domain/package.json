@@ -1,0 +1,41 @@
+{
+  "name": "@psst/domain",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Pure, isomorphic logic: the event's config, the matching, the per-giver payloads and their encryption",
+  "type": "module",
+  "exports": {
+    "./*": {
+      "types": "./dist/*.d.ts",
+      "import": "./dist/*.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "build:watch": "tsc --watch -p tsconfig.build.json",
+    "build:check": "tsc --noEmit",
+    "lint": "oxlint --type-aware --max-warnings 0 .",
+    "lint:fix": "oxlint --type-aware --fix --max-warnings 0 .",
+    "test": "vitest --run",
+    "test:watch": "vitest",
+    "prepare": "[ \"$PACKAGED\" = true ] && echo 'Skipping prepare for packaged production dependencies install' || tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@slango.configs/lint-staged": "2.0.11",
+    "@slango.configs/oxlint": "0.1.16",
+    "@slango.configs/typescript": "3.0.1",
+    "@slango.configs/vitest": "2.1.7",
+    "@types/node": "26.6.11",
+    "@vitest/coverage-v8": "5.1.2",
+    "oxlint": "1.95.0",
+    "oxlint-tsgolint": "7.0.2009",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

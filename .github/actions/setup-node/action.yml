@@ -1,0 +1,20 @@
+name: Setup Node
+description: Install Node.js (version from .nvmrc)
+runs:
+  using: composite
+  steps:
+    # Node 26's prebuilt Linux binary dynamically links libatomic.so.1, which
+    # the summerwind/actions-runner base image doesn't ship. Install it before
+    # setup-node tries to invoke node. Drop once the runner image bakes it in.
+    - name: Ensure libatomic is present
+      shell: bash
+      run: |
+        if ! ldconfig -p | grep -q libatomic.so.1; then
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libatomic1
+        fi
+    # No `cache: pnpm`: the self-hosted runner keeps the pnpm store on a
+    # persistent volume, and GitHub-hosted runs (Renovate PRs) are rare enough
+    # to install from scratch.
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version-file: .nvmrc

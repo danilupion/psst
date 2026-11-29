@@ -1,0 +1,13 @@
+# Rendered in CI (helm lint/template) to exercise every template. Fictional hosts, placeholder names.
+image: { repository: registry.example/psst/server, tag: 0.1.0.abc1234 }
+organizerCodeSecret: { name: psst-organizer-code }
+persistence: { storageClassName: example-storage }
+route:
+  enabled: true
+  parentRefs: [{ name: example-gateway, namespace: example-gateways }]
+  hostnames: [amigo.example.test]
+networkPolicy:
+  enabled: true
+  gateways:
+    - namespace: example-gateways
+      podLabels: { gateway.envoyproxy.io/owning-gateway-name: example-gateway }

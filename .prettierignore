@@ -1,0 +1,4 @@
+pnpm-lock.yaml
+# Helm templates are Go templates, not YAML. Subcharts built by `helm dependency build` are build output.
+helm-charts/*/templates/**
+helm-charts/*/charts/**

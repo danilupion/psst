@@ -1,0 +1,25 @@
+# Keep build contexts small, and keep local state out of images.
+.git
+.husky
+.idea
+.turbo
+**/.DS_Store
+.pnpm-store
+**/node_modules
+**/dist
+**/coverage
+**/*.tsbuildinfo
+**/test-results
+**/playwright-report
+docs
+
+# Local env files and databases must never reach an image.
+.env
+**/.env*
+!.env.example
+.local-data
+**/*.sqlite
+**/*.sqlite-*
+
+# Deployment manifests are not part of any image.
+helm-charts

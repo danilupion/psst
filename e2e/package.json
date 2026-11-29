@@ -1,0 +1,24 @@
+{
+  "name": "@psst/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Playwright end-to-end tests, against the production build of the server and the web app",
+  "type": "module",
+  "scripts": {
+    "build:check": "tsc --noEmit",
+    "lint": "oxlint --type-aware --max-warnings 0 .",
+    "lint:fix": "oxlint --type-aware --fix --max-warnings 0 .",
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@slango.configs/lint-staged": "2.0.11",
+    "@slango.configs/oxlint": "0.1.16",
+    "@slango.configs/typescript": "3.0.1",
+    "@types/node": "26.6.11",
+    "oxlint": "1.95.0",
+    "oxlint-tsgolint": "7.0.2009",
+    "typescript": "7.0.2"
+  }
+}

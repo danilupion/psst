@@ -1,0 +1,29 @@
+{
+  "name": "@psst/web",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The web app (Vite and Preact): the organizer's pages and the participant's envelope. Draws and encrypts in the browser",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "vite build",
+    "build:watch": "vite build --watch",
+    "build:check": "tsc --noEmit",
+    "dev": "vite",
+    "lint": "oxlint --type-aware --max-warnings 0 .",
+    "lint:fix": "oxlint --type-aware --fix --max-warnings 0 ."
+  },
+  "devDependencies": {
+    "@psst/domain": "workspace:*",
+    "@slango.configs/lint-staged": "2.0.11",
+    "@slango.configs/oxlint": "0.1.16",
+    "@slango.configs/typescript": "3.0.1",
+    "oxlint": "1.95.0",
+    "oxlint-tsgolint": "7.0.2009",
+    "preact": "11.2.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.0"
+  }
+}

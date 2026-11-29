@@ -1,0 +1,39 @@
+{{- $policy := .Values.networkPolicy | default dict }}
+{{- if $policy.enabled }}
+{{- /* An empty list or map is falsy: on with no gateway, or a gateway with no labels, would shut every request out, or
+     let every pod of a namespace in. Refuse to render either. */}}
+{{- if not $policy.gateways }}
+{{- fail "networkPolicy.gateways must list the gateways that bring requests: on without one, nothing reaches the server" }}
+{{- end }}
+{{- range $policy.gateways }}
+{{- if or (not .namespace) (not .podLabels) }}
+{{- fail "networkPolicy.gateways[] needs a namespace and podLabels: without labels it would admit every pod there" }}
+{{- end }}
+{{- end }}
+# In: the gateways' Envoy pods only. Out: nothing. The server calls nothing, inside the cluster or out.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "psst.fullname" . }}
+  labels:
+    {{- include "psst.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "psst.selectorLabels" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        {{- range $gateway := $policy.gateways }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $gateway.namespace }}
+          podSelector:
+            matchLabels:
+              {{- toYaml $gateway.podLabels | nindent 14 }}
+        {{- end }}
+      ports:
+        - port: {{ .Values.service.port }}
+          protocol: TCP
+  egress: []
+{{- end }}

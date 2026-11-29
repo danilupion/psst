@@ -1,0 +1,54 @@
+{
+  "name": "psst",
+  "private": true,
+  "description": "Amigo Invisible: Secret Santa draws for a family, where nobody (organizer and server included) sees who got whom",
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "dev": "turbo dev build:watch",
+    "build": "turbo build",
+    "build:check": "turbo build:check",
+    "lint": "turbo lint && oxlint --disable-nested-config --max-warnings 0 . && pnpm lint:md",
+    "lint:fix": "turbo lint:fix && oxlint --disable-nested-config --fix --max-warnings 0 .",
+    "lint:md": "markdownlint-cli2",
+    "test": "turbo test",
+    "test:e2e": "turbo test:e2e",
+    "format": "prettier --ignore-unknown --write .",
+    "format:check": "prettier --ignore-unknown --check .",
+    "check": "turbo check",
+    "start": "turbo build --filter=@psst/server --output-logs=errors-only && node --env-file-if-exists=.env apps/server/dist/server.js",
+    "demo": "turbo build --filter=@psst/server --output-logs=errors-only && rm -rf .local-data/demo && DEMO=true DATA_DIR=.local-data/demo node --env-file-if-exists=.env apps/server/dist/server.js",
+    "prepare": "[ \"$PACKAGED\" = true ] && echo 'Skipping prepare for packaged production dependencies install' || husky",
+    "docker:build": "turbo docker:build",
+    "docker:push": "turbo docker:push",
+    "release:note": "changeset add",
+    "release:empty": "changeset add --empty",
+    "release:bump": "changeset version",
+    "release:check": "changeset status --since=origin/main"
+  },
+  "devDependencies": {
+    "@changesets/cli": "3.0.3",
+    "@slango.configs/lint-staged": "2.0.11",
+    "@slango.configs/oxlint": "0.1.16",
+    "@slango.configs/prettier": "1.0.38",
+    "husky": "9.1.7",
+    "lint-staged": "17.6.2",
+    "markdownlint-cli2": "0.24.2",
+    "oxlint": "1.95.0",
+    "oxlint-tsgolint": "7.0.2009",
+    "prettier": "3.10.1",
+    "turbo": "2.11.13"
+  },
+  "engines": {
+    "node": "^26.13.1",
+    "pnpm": "^12.21.0"
+  },
+  "packageManager": "pnpm@12.21.0",
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "12.21.0",
+      "onFail": "download"
+    }
+  }
+}

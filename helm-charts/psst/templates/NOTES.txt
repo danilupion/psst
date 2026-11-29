@@ -1,0 +1,5 @@
+psst {{ .Chart.Version }}: server {{ .Values.image.tag }}.
+{{- if .Values.route.enabled }}
+
+Amigo Invisible: https://{{ first .Values.route.hostnames }}
+{{- end }}

@@ -1,0 +1,138 @@
+name: 📦 Release
+
+# After CI passes on main:
+#   1. version: apply the changesets (versions and changelogs) and commit the result.
+#   2. deploy: build and push the server's image (it carries the web app) when its version is ahead of the chart, then
+#      write the new tag into the chart, which Argo CD deploys from main.
+# One workflow with two jobs, rather than a chain of workflow_run workflows: both jobs work on the commit CI tested,
+# never on whatever main points to by the time they start, and a failed or skipped release is picked up by the next.
+on:
+  workflow_run:
+    workflows: ['🧪 CI']
+    branches: [main]
+    types: [completed]
+  workflow_dispatch:
+
+env:
+  TURBO_TELEMETRY_DISABLED: 1
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Version
+    # A pull request whose head branch is called main also passes the branches filter, hence the event check.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: [self-hosted, juggernaut]
+    timeout-minutes: 15
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          # Changesets links each changelog entry to the commit that added it.
+          fetch-depth: 0
+
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-pnpm
+      - uses: ./.github/actions/install-pnpm-dependencies
+
+      # Changesets 3 fails when there is nothing to version (a push of docs or CI only, or a Renovate PR that touched no
+      # package): then there is nothing to do.
+      - name: Apply changesets
+        run: |
+          if find .changeset -maxdepth 1 -name '*.md' ! -name 'README.md' | grep -q .; then
+            pnpm release:bump
+          else
+            echo "::notice::No changesets: nothing to version."
+          fi
+
+      - name: Commit the release
+        id: commit
+        env:
+          TESTED: ${{ github.event.workflow_run.head_sha || github.sha }}
+          HUSKY: 0
+        run: |
+          git fetch --quiet origin main
+          if [ "$(git rev-parse origin/main)" != "$TESTED" ]; then
+            echo "::notice::main has moved past $TESTED. The release after CI passes on the newer commit includes this one."
+            exit 0
+          fi
+          git add -A
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m "Release: bump versions [skip ci]"
+            git push origin HEAD:main
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: Build and deploy
+    needs: version
+    if: needs.version.outputs.sha != ''
+    runs-on: [self-hosted, juggernaut]
+    timeout-minutes: 60
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+
+      - uses: ./.github/actions/setup-node
+      - uses: ./.github/actions/setup-pnpm
+      - uses: ./.github/actions/setup-yq
+
+      - name: Plan the release
+        id: plan
+        run: |
+          scripts/release-plan.sh | tee "$RUNNER_TEMP/release-plan"
+          if [ -s "$RUNNER_TEMP/release-plan" ]; then
+            echo "due=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "The server is already at its current version"
+          fi
+
+      - name: Prepare Buildx (shared host-daemon builder)
+        if: steps.plan.outputs.due == 'true'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver: docker # shares the daemon's image store
+          install: false # would write into the docker config.json
+          use: true
+
+      # Tags are <version>.<short sha>, pushed to the runner's DOCKER_REGISTRY. Docker tasks are cache:false in
+      # turbo.json (the daemon caches layers itself), and dlx is pinned to the workspace's turbo version.
+      - name: Build and push the image
+        if: steps.plan.outputs.due == 'true'
+        run: |
+          : "${DOCKER_REGISTRY:?The runner must set DOCKER_REGISTRY}"
+          export DOCKER_PLATFORM="${DOCKER_PLATFORM:-linux/amd64}"
+          DOCKER_TAG_SUFFIX="$(git rev-parse --short HEAD)"
+          export DOCKER_TAG_SUFFIX
+          echo "DOCKER_TAG_SUFFIX=$DOCKER_TAG_SUFFIX" >> "$GITHUB_ENV"
+          pnpm dlx "turbo@$(node -p "require('./package.json').devDependencies.turbo")" run docker:push --filter=@psst/server
+
+      # If main has moved on, the push fails and nothing is lost: the next release still finds these versions ahead
+      # of the chart and builds them again.
+      - name: Write the image tag into the chart
+        if: steps.plan.outputs.due == 'true'
+        env:
+          HUSKY: 0
+        run: |
+          read -r _ version < "$RUNNER_TEMP/release-plan"
+          tag="$version.$DOCKER_TAG_SUFFIX"
+          TAG="$tag" yq -i '.image.tag = env(TAG)' helm-charts/psst/values.yaml
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Release: update image tag [skip ci]" -- helm-charts/psst/values.yaml
+          git push origin HEAD:main
+          git tag "psst-server-v$tag"
+          git push origin "psst-server-v$tag"

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: psst
+description: Amigo Invisible, Secret Santa draws where nobody sees who got whom. Deployed by Argo CD from main
+type: application
+version: 0.1.0
+appVersion: '0.0.0'
