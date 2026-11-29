@@ -34,7 +34,7 @@
     "@types/node": "26.6.11",
     "@types/pg": "8.23.1",
     "@vitest/coverage-v8": "5.1.2",
-    "dbmate": "2.38.1",
+    "dbmate": "2.38.2",
     "oxlint": "1.95.0",
     "oxlint-tsgolint": "7.0.2009",
     "typescript": "7.0.2",
