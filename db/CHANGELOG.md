@@ -1,5 +1,12 @@
 # @psst/migrations
 
+## 0.1.1
+
+### Patch Changes
+
+- 54b3550: The schema dump comes from PostgreSQL 19, as the cluster runs
+- a9d6bfa: Dependencies bump
+
 ## 0.1.0
 
 ### Minor Changes

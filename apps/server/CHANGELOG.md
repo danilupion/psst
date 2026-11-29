@@ -1,5 +1,11 @@
 # @psst/server
 
+## 0.2.1
+
+### Patch Changes
+
+- a9d6bfa: Dependencies bump
+
 ## 0.2.0
 
 ### Minor Changes

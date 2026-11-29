@@ -1,5 +1,11 @@
 # @psst/e2e
 
+## 0.1.1
+
+### Patch Changes
+
+- a9d6bfa: Dependencies bump
+
 ## 0.1.0
 
 ### Minor Changes
