@@ -1,6 +1,6 @@
 {
   "name": "@psst/server",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "Fastify and SQLite: the API, the web app's files, the retention sweeper. Stores ciphertext, never a result",
   "type": "module",

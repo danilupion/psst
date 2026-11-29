@@ -1,6 +1,6 @@
 {
   "name": "@psst/web",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "The web app (Vite and Preact): the organizer's pages and the participant's envelope. Draws and encrypts in the browser",
   "type": "module",
