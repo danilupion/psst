@@ -1,5 +1,12 @@
 # @psst/domain
 
+## 0.1.1
+
+### Patch Changes
+
+- dbc48a4: Dependencies bump
+- c2d333c: Dependencies bump
+
 ## 0.1.0
 
 ### Minor Changes

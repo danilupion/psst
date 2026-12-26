@@ -1,5 +1,12 @@
 # @psst/e2e
 
+## 0.1.2
+
+### Patch Changes
+
+- dbc48a4: Dependencies bump
+- c2d333c: Dependencies bump
+
 ## 0.1.1
 
 ### Patch Changes

@@ -1,5 +1,16 @@
 # @psst/server
 
+## 0.2.3
+
+### Patch Changes
+
+- dbc48a4: Dependencies bump
+- c2d333c: Dependencies bump
+- Updated dependencies [dbc48a4]
+- Updated dependencies [c2d333c]
+  - @psst/domain@0.1.1
+  - @psst/web@0.1.1
+
 ## 0.2.2
 
 ### Patch Changes
