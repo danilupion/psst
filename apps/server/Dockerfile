@@ -31,6 +31,8 @@ RUN pnpm exec turbo run build --filter=@psst/server \
 
 # ------ runtime: dist/, the web app and production dependencies only; non-root; state lives in PostgreSQL ------
 FROM ${NODE_IMAGE} AS runtime
+# The server runs on node alone: without npm, its own dependencies (and their vulnerabilities) aren't in the image.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000
 WORKDIR /app
 COPY --from=build --chown=node:node /prod/server/package.json ./
