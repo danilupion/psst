@@ -7,4 +7,4 @@ psst-migrations:
 psst-server:
   nameOverride: server
   image:
-    tag: '0.2.3.ad0594d'
+    tag: '0.2.4.88e0c7a'
