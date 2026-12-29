@@ -3,8 +3,8 @@
 psst-migrations:
   nameOverride: migrations
   image:
-    tag: '0.1.2.ad0594d'
+    tag: '0.1.3.3cc8446'
 psst-server:
   nameOverride: server
   image:
-    tag: '0.2.4.88e0c7a'
+    tag: '0.2.5.3cc8446'
