@@ -1,5 +1,13 @@
 # @psst/server
 
+## 0.2.5
+
+### Patch Changes
+
+- 1c72bdd: Dependencies bump
+- Updated dependencies [1c72bdd]
+  - @psst/web@0.1.2
+
 ## 0.2.4
 
 ### Patch Changes

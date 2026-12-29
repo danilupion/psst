@@ -1,5 +1,11 @@
 # @psst/migrations
 
+## 0.1.3
+
+### Patch Changes
+
+- 1c72bdd: Dependencies bump
+
 ## 0.1.2
 
 ### Patch Changes
