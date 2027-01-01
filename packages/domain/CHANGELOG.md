@@ -1,5 +1,11 @@
 # @psst/domain
 
+## 0.1.2
+
+### Patch Changes
+
+- 37e23e8: Dependencies bump
+
 ## 0.1.1
 
 ### Patch Changes

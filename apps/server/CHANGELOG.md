@@ -1,5 +1,14 @@
 # @psst/server
 
+## 0.2.6
+
+### Patch Changes
+
+- 37e23e8: Dependencies bump
+- Updated dependencies [37e23e8]
+  - @psst/domain@0.1.2
+  - @psst/web@0.1.3
+
 ## 0.2.5
 
 ### Patch Changes
